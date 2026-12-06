@@ -1,5 +1,35 @@
 # Notes
 
+## Dec 5 2026: AOT object caching + parallel `cpy build`
+
+- **`cpy build` / `cpy --aot` recompiled the C runtime on every run.** On a
+  warm machine runtime.c (~0.8 s), gc_runtime.c (~0.5 s) and runpy_runtime.c
+  (~0.4 s) dominated wall time even when the user program was unchanged.
+  `Linker.compile_c(..., cache=True)` now stores the resulting `.o` in a
+  content-addressed cache (`/tmp/cpyte_objcache`, override with
+  `CPYTE_OBJCACHE_DIR`, disable with `CPYTE_NO_OBJCACHE=1`). The key covers the
+  source bytes, absolute source path, resolved compiler binary (realpath +
+  mtime + size), every flag (`opt_level`/`opt_size`/`debug`/`pic`/`eh`/`lto`),
+  the platform, include-related env (`CPATH`, `CPYTE_GMP_INCLUDE`, ...), and
+  the content of every recursively reachable quoted include. That last part is
+  required because gc_runtime.c includes `ugc.h` and
+  `gc_runtime_addition.c`; without it a header edit would serve a stale object.
+  Publishing is atomic (tmp + `os.replace`).
+- **`cmd_build` now compiles its C jobs in parallel**, matching `run_aot`, and
+  all `Linker.compile_c` calls on the AOT paths pass `cache=True`. The bignum
+  `clang -emit-llvm` round-trip in `cmd_build` now goes through
+  `_cached_c_ir` instead of an uncached `subprocess.run`, so repeat builds skip
+  it too.
+- Measured with a stub bignum (this box has no clang/GMP headers): a
+  `cpy build` of a hello program dropped from **0.93 s cold to 0.065 s warm**
+  (~14x); the runtime object compiles themselves are ~0.83 s cold and
+  ~0.0006 s on a cache hit (1481x). Regression coverage:
+  `test_linker_object_cache_reuses_and_invalidates` verifies reuse, flag
+  invalidation, source invalidation, quoted-include invalidation, the opt-out
+  env, and atomic publishing. `test/test_compiler_regressions.py` stays green.
+- Caveat: the JIT path still uses `_cached_c_ir` (unchanged keying); its
+  local-header tracking is a pre-existing follow-up, not part of this change.
+
 ## Nov 27 2026: v4.8.1 semantic diagnostics + context-aware LSP completion
 
 - Released as **v4.8.1**, including the pointer-GEP improvement developed after

@@ -2170,6 +2170,7 @@ def run_aot(
             pic=pic,
             eh=(not no_userspace and src == _RUNTIME_C),
             extra_flags=tuple(extra),
+            cache=True,
         )
         return out
 

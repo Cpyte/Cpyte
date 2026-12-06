@@ -1,9 +1,31 @@
+import hashlib
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from .ui import print_err
+
+# Compiled runtime objects (runtime.c/gc_runtime.c/runpy_runtime.c/bignum.c and
+# imported ccode siblings) are identical for every build with the same source,
+# compiler and flags. AOT builds recompile them on *every* invocation (~2 s of
+# the wall time), so cache the resulting .o files by content. The cache is
+# disabled with CPYTE_NO_OBJCACHE=1 and can be relocated with
+# CPYTE_OBJCACHE_DIR. Bump _OBJECT_CACHE_REVISION when the key composition or
+# the compile command line changes so stale entries are ignored.
+_OBJECT_CACHE_REVISION = 2
+_OBJECT_CACHE_DIR_ENV = "CPYTE_OBJCACHE_DIR"
+_OBJECT_CACHE_DISABLE_ENV = "CPYTE_NO_OBJCACHE"
+_OBJECT_CACHE_ENV_KEYS = (
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "CPLUS_INCLUDE_PATH",
+    "LIBRARY_PATH",
+    "CPYTE_GMP_INCLUDE",
+    "CPYTE_MPFR_INCLUDE",
+)
 
 _CANDIDATES = ["cc", "clang", "gcc"]
 
@@ -75,6 +97,90 @@ def _cc_error(prefix, stderr):
     raise SystemExit(1)
 
 
+def _object_cache_dir():
+    """Return the object-cache directory, creating it if needed, or None."""
+    path = os.environ.get(_OBJECT_CACHE_DIR_ENV) or os.path.join(
+        tempfile.gettempdir(), "cpyte_objcache"
+    )
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        return None
+    return path
+
+
+def _compiler_identity(cc):
+    """Identify the compiler for cache invalidation.
+
+    A toolchain upgrade must not keep serving objects built by the old
+    compiler, so hash the resolved binary's mtime and size (not just its
+    name). Wrapper scripts resolved through a symlink are followed to the real
+    binary.
+    """
+    try:
+        real = os.path.realpath(shutil.which(cc) or cc)
+        st = os.stat(real)
+        return f"{real}:{st.st_mtime_ns}:{st.st_size}"
+    except OSError:
+        return str(cc)
+
+
+_LOCAL_INCLUDE_RE = re.compile(
+    r'^[ \t]*#[ \t]*include[ \t]*(?:"([^"]+)"|<([^>]+)>)', re.MULTILINE
+)
+_MAX_INCLUDE_CLOSURE = 64
+
+
+def _local_include_closure(src, extra_flags):
+    """Return ``(realpath, bytes)`` for every project include reachable from *src*.
+
+    The object cache keys on source *content*; a runtime C file that pulls in a
+    sibling header/source (gc_runtime.c includes ``ugc.h`` and
+    ``gc_runtime_addition.c``) would otherwise keep serving a stale object
+    after that dependency is edited. Quoted includes are always followed;
+    angle-bracket includes are followed only when they resolve under an
+    explicit ``-I`` include dir (build-hook project headers), never from the
+    compiler's own system search paths.
+    """
+    search_dirs = [os.path.dirname(os.path.abspath(src))]
+    for flag in extra_flags:
+        # Our include flags are always the joined ``-I<dir>`` form.
+        if isinstance(flag, str) and flag.startswith("-I") and len(flag) > 2:
+            search_dirs.append(os.path.abspath(flag[2:]))
+    seen = set()
+    found = []
+    stack = [src]
+    while stack and len(seen) < _MAX_INCLUDE_CLOSURE:
+        current = stack.pop()
+        real = os.path.realpath(current)
+        if real in seen:
+            continue
+        seen.add(real)
+        try:
+            with open(real, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        found.append((real, data))
+        text = data.decode("utf-8", "replace")
+        base = os.path.dirname(real)
+        for quoted, angled in _LOCAL_INCLUDE_RE.findall(text):
+            include = quoted or angled
+            if os.path.isabs(include):
+                candidates = [include]
+            elif quoted:
+                candidates = [os.path.join(base, include)] + [
+                    os.path.join(d, include) for d in search_dirs
+                ]
+            else:
+                candidates = [os.path.join(d, include) for d in search_dirs]
+            for candidate in candidates:
+                if os.path.isfile(candidate):
+                    stack.append(candidate)
+                    break
+    return found
+
+
 class LinkerNotFoundError(RuntimeError):
     pass
 
@@ -129,10 +235,28 @@ class Linker:
         pic=False,
         eh=False,
         extra_flags=(),
+        cache=False,
     ):
         if output is None:
             base = src.rsplit(".", 1)[0] if "." in src else src
             output = base + ".o"
+        cache_path = None
+        if cache and not os.environ.get(_OBJECT_CACHE_DISABLE_ENV):
+            cache_path = self._object_cache_path(
+                src,
+                opt_level=opt_level,
+                opt_size=opt_size,
+                debug=debug,
+                pic=pic,
+                eh=eh,
+                extra_flags=extra_flags,
+            )
+            if cache_path and os.path.isfile(cache_path) and os.path.getsize(cache_path):
+                try:
+                    shutil.copyfile(cache_path, output)
+                    return output
+                except OSError:
+                    pass
         cmd = [self._cc, "-c"]
         if debug:
             cmd.append("-g")
@@ -153,7 +277,78 @@ class Linker:
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             _cc_error(f"error compiling {src}: ", r.stderr)
+        if cache_path:
+            self._store_cached_object(cache_path, output)
         return output
+
+    def _object_cache_path(
+        self, src, opt_level, opt_size, debug, pic, eh, extra_flags
+    ):
+        """Return a content-addressed path for a compiled object, or None.
+
+        The key covers everything that affects the emitted object: the source
+        bytes, the absolute source path (debug info embeds it), the compiler
+        binary, every flag, the platform, and the include-related environment.
+        """
+        cache_dir = _object_cache_dir()
+        if cache_dir is None:
+            return None
+        try:
+            with open(src, "rb") as f:
+                content = f.read()
+        except OSError:
+            return None
+        h = hashlib.sha1()
+        h.update(b"cpyte-objcache-v%d\0" % _OBJECT_CACHE_REVISION)
+        h.update(os.path.abspath(src).encode("utf-8", "replace"))
+        h.update(b"\0")
+        h.update(_compiler_identity(self._cc).encode("utf-8", "replace"))
+        h.update(b"\0")
+        h.update(
+            repr(
+                (
+                    opt_level,
+                    bool(opt_size),
+                    bool(debug),
+                    bool(pic),
+                    bool(eh),
+                    bool(self._lto),
+                    tuple(extra_flags),
+                    sys.platform,
+                )
+            ).encode("utf-8", "replace")
+        )
+        h.update(b"\0")
+        for name in _OBJECT_CACHE_ENV_KEYS:
+            h.update(f"{name}={os.environ.get(name, '')}".encode("utf-8", "replace"))
+            h.update(b"\0")
+        h.update(content)
+        # Quoted includes (sibling headers/sources) are part of the object too.
+        for dep_path, dep_data in _local_include_closure(src, extra_flags):
+            h.update(b"\0dep\0")
+            h.update(dep_path.encode("utf-8", "replace"))
+            h.update(b"\0")
+            h.update(dep_data)
+        return os.path.join(cache_dir, h.hexdigest() + ".o")
+
+    @staticmethod
+    def _store_cached_object(cache_path, output):
+        """Publish *output* to *cache_path* atomically (tmp + os.replace)."""
+        try:
+            fd, tmp = tempfile.mkstemp(
+                dir=os.path.dirname(cache_path), prefix=".tmp-", suffix=".o"
+            )
+            os.close(fd)
+            try:
+                shutil.copyfile(output, tmp)
+                os.replace(tmp, cache_path)
+            except OSError:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+        except OSError:
+            pass
 
     def link(
         self,
@@ -231,7 +426,9 @@ def build(
     final_objects = []
     for src in objects:
         if src.endswith(".c"):
-            obj = linker.compile_c(src, opt_level=opt_level, debug=debug, pic=pic)
+            obj = linker.compile_c(
+                src, opt_level=opt_level, debug=debug, pic=pic, cache=True
+            )
             final_objects.append(obj)
         else:
             final_objects.append(src)

@@ -1,7 +1,7 @@
 import os
 import re
-import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 if __package__:
     from . import __version__, scorpion_abi, ui
@@ -12,6 +12,7 @@ if __package__:
         _GC_RUNTIME_C,
         _RUNPY_RUNTIME_C,
         _RUNTIME_C,
+        _cached_c_ir,
         _find_llvm_cc,
         _host_default_pic,
         _remove_probe_stack_ir,
@@ -63,6 +64,7 @@ else:
         _GC_RUNTIME_C,
         _RUNPY_RUNTIME_C,
         _RUNTIME_C,
+        _cached_c_ir,
         _find_llvm_cc,
         _host_default_pic,
         _remove_probe_stack_ir,
@@ -1009,28 +1011,18 @@ def cmd_build(
     bignum_mod = None
     try:
         llvm_cc = _find_llvm_cc()
-        r = subprocess.run(
-            [
-                llvm_cc,
-                "-S",
-                "-emit-llvm",
-                "-O0",
-                "-target",
-                _host_target_triple(),
-                "-fno-stack-protector",
-                *(_runtime_extra_flags(_BIGNUM_C)),
-                *hook_flags,
-                "-o",
-                "-",
-                _BIGNUM_C,
-            ],
-            capture_output=True,
-            text=True,
+        # Content-addressed cache (same as the JIT path): repeat builds skip
+        # the clang -> LLVM IR round-trip for the bignum runtime.
+        bignum_ir, err = _cached_c_ir(
+            llvm_cc,
+            _BIGNUM_C,
+            _host_target_triple(),
+            extra_flags=(*_runtime_extra_flags(_BIGNUM_C), *hook_flags),
         )
-        if r.returncode != 0:
-            ui.print_err(f"error compiling {_BIGNUM_C}: {format_cc_diag(r.stderr)}")
+        if bignum_ir is None:
+            ui.print_err(f"error compiling {_BIGNUM_C}: {format_cc_diag(err.stderr)}")
             sys.exit(1)
-        bignum_mod = binding.parse_assembly(_remove_probe_stack_ir(r.stdout))
+        bignum_mod = binding.parse_assembly(_remove_probe_stack_ir(bignum_ir))
     except SystemExit:
         # No clang/-emit-llvm compiler; fall back to native-object linking below.
         bignum_mod = None
@@ -1051,72 +1043,62 @@ def cmd_build(
     linker = Linker(lto=lto)
     objs = [obj_file]
 
+    # Collect every independent C compile first, then run them in parallel like
+    # the direct `--aot` path (run_aot) already does. The runtime sources are
+    # large and recompiling them serially dominated `cpy build` wall time; the
+    # content-addressed object cache in Linker makes repeat builds near-free.
+    compile_jobs = []
     if bignum_mod is None:
         # No clang/-emit-llvm compiler (AOT with plain gcc): the bignum runtime
         # is compiled to a native object and linked by the system linker.
-        bignum_obj = out_base + ".bignum.o"
-        linker.compile_c(
-            _BIGNUM_C,
-            output=bignum_obj,
-            opt_level=opt,
-            opt_size=opt_size,
-            debug=debug,
-            pic=pic,
-            extra_flags=(*_runtime_extra_flags(_BIGNUM_C), *hook_flags),
+        compile_jobs.append(
+            (
+                _BIGNUM_C,
+                out_base + ".bignum.o",
+                False,
+                (*_runtime_extra_flags(_BIGNUM_C), *hook_flags),
+            )
         )
-        objs.append(bignum_obj)
 
     for src in src_files or []:
-        src_obj = src.rsplit(".", 1)[0] + ".o"
-        linker.compile_c(
-            src,
-            output=src_obj,
-            opt_level=opt,
-            opt_size=opt_size,
-            debug=debug,
-            pic=pic,
-            extra_flags=hook_flags,
+        compile_jobs.append(
+            (src, src.rsplit(".", 1)[0] + ".o", False, tuple(hook_flags))
         )
-        objs.append(src_obj)
 
     if not no_userspace:
-        runtime_obj = out_base + ".runtime.o"
-        linker.compile_c(
-            _RUNTIME_C,
-            output=runtime_obj,
-            opt_level=opt,
-            opt_size=opt_size,
-            debug=debug,
-            pic=pic,
-            eh=True,
-            extra_flags=hook_flags,
+        compile_jobs.append(
+            (_RUNTIME_C, out_base + ".runtime.o", True, tuple(hook_flags))
         )
-        objs.append(runtime_obj)
 
     if not no_gc:
-        gc_obj = out_base + ".gc.o"
+        compile_jobs.append(
+            (_GC_RUNTIME_C, out_base + ".gc.o", False, tuple(hook_flags))
+        )
+
+    compile_jobs.append(
+        (_RUNPY_RUNTIME_C, out_base + ".runpy.o", False, tuple(hook_flags))
+    )
+
+    def _compile_one(job):
+        src, out, eh, extra = job
         linker.compile_c(
-            _GC_RUNTIME_C,
-            output=gc_obj,
+            src,
+            output=out,
             opt_level=opt,
             opt_size=opt_size,
             debug=debug,
             pic=pic,
-            extra_flags=hook_flags,
+            eh=eh,
+            extra_flags=extra,
+            cache=True,
         )
-        objs.append(gc_obj)
+        return out
 
-    runpy_obj = out_base + ".runpy.o"
-    linker.compile_c(
-        _RUNPY_RUNTIME_C,
-        output=runpy_obj,
-        opt_level=opt,
-        opt_size=opt_size,
-        debug=debug,
-        pic=pic,
-        extra_flags=hook_flags,
-    )
-    objs.append(runpy_obj)
+    if len(compile_jobs) > 1:
+        with ThreadPoolExecutor(max_workers=max(2, os.cpu_count() or 2)) as ex:
+            objs.extend(ex.map(_compile_one, compile_jobs))
+    else:
+        objs.extend(_compile_one(job) for job in compile_jobs)
 
     executable = output or out_base
     aot_link_executable(

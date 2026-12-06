@@ -958,6 +958,138 @@ def test_optimized_runtime_cache_revision():
         assert legacy_path.read_text() == legacy_ir
 
 
+def test_linker_object_cache_reuses_and_invalidates():
+    """AOT runtime objects are cached by content, compiler and flags.
+
+    `cpy build` used to recompile runtime.c/gc_runtime.c/runpy_runtime.c on
+    every invocation. Repeat builds should reuse the identical object, while a
+    changed source, a changed flag set or the opt-out env var must recompile.
+    """
+    import shutil
+
+    from cpyte import linker as linker_mod
+
+    cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    if not cc:
+        return
+    real_run = linker_mod.subprocess.run
+    with tempfile.TemporaryDirectory() as root:
+        header = Path(root) / "tiny.h"
+        header.write_text("static int tiny_bias(void){return 1;}\n")
+        src = Path(root) / "tiny.c"
+        src.write_text(
+            '#include "tiny.h"\n'
+            "int tiny_add(int a, int b){return a+b+tiny_bias();}\n"
+        )
+        cache_dir = os.path.join(root, "objcache")
+        env = {"CPYTE_OBJCACHE_DIR": cache_dir}
+        with patch.dict(os.environ, env, clear=False):
+            os.environ.pop("CPYTE_NO_OBJCACHE", None)
+            linker = linker_mod.Linker(cc)
+            calls = []
+
+            def counting_run(*args, **kwargs):
+                calls.append(args)
+                return real_run(*args, **kwargs)
+
+            with patch.object(linker_mod.subprocess, "run", side_effect=counting_run):
+                first = os.path.join(root, "a.o")
+                linker.compile_c(str(src), output=first, opt_level=2, cache=True)
+                assert os.path.getsize(first) > 0
+                assert len(calls) == 1
+
+                # same content + flags -> served from cache, no compiler call
+                second = os.path.join(root, "b.o")
+                linker.compile_c(str(src), output=second, opt_level=2, cache=True)
+                assert len(calls) == 1
+                assert Path(first).read_bytes() == Path(second).read_bytes()
+
+                # different optimization level -> separate cache entry
+                linker.compile_c(
+                    str(src),
+                    output=os.path.join(root, "c.o"),
+                    opt_level=1,
+                    cache=True,
+                )
+                assert len(calls) == 2
+
+                # edited source -> recompiled
+                src.write_text(
+                    '#include "tiny.h"\n'
+                    "int tiny_sub(int a, int b){return a-b-tiny_bias();}\n"
+                )
+                linker.compile_c(
+                    str(src),
+                    output=os.path.join(root, "d.o"),
+                    opt_level=2,
+                    cache=True,
+                )
+                assert len(calls) == 3
+
+                # edited quoted include -> recompiled (gc_runtime.c pulls in
+                # ugc.h / gc_runtime_addition.c the same way)
+                header.write_text("static int tiny_bias(void){return 2;}\n")
+                linker.compile_c(
+                    str(src),
+                    output=os.path.join(root, "d2.o"),
+                    opt_level=2,
+                    cache=True,
+                )
+                assert len(calls) == 4
+
+                # angle-bracket project headers resolve through -I and are
+                # tracked too (system headers are intentionally not followed)
+                src2 = Path(root) / "tiny2.c"
+                src2.write_text(
+                    "#include <tiny.h>\n"
+                    "int tiny_mul(int a, int b){return a*b*tiny_bias();}\n"
+                )
+                inc = f"-I{root}"
+                linker.compile_c(
+                    str(src2),
+                    output=os.path.join(root, "f.o"),
+                    opt_level=2,
+                    extra_flags=(inc,),
+                    cache=True,
+                )
+                assert len(calls) == 5
+                linker.compile_c(
+                    str(src2),
+                    output=os.path.join(root, "f2.o"),
+                    opt_level=2,
+                    extra_flags=(inc,),
+                    cache=True,
+                )
+                assert len(calls) == 5
+                header.write_text("static int tiny_bias(void){return 3;}\n")
+                linker.compile_c(
+                    str(src2),
+                    output=os.path.join(root, "f3.o"),
+                    opt_level=2,
+                    extra_flags=(inc,),
+                    cache=True,
+                )
+                assert len(calls) == 6
+
+                # opt-out env disables the cache
+                os.environ["CPYTE_NO_OBJCACHE"] = "1"
+                try:
+                    linker.compile_c(
+                        str(src2),
+                        output=os.path.join(root, "e.o"),
+                        opt_level=2,
+                        extra_flags=(inc,),
+                        cache=True,
+                    )
+                finally:
+                    del os.environ["CPYTE_NO_OBJCACHE"]
+                assert len(calls) == 7
+
+            entries = [p for p in Path(cache_dir).iterdir() if p.suffix == ".o"]
+            assert len(entries) >= 2
+            assert not list(Path(cache_dir).glob(".tmp-*"))
+
+
 def test_binary_operators_associate_left_except_power():
     """Same-precedence chains must fold left; only ``**`` folds right.
 
@@ -1043,5 +1175,6 @@ if __name__ == "__main__":
     test_sef_checker_rejects_truncated_relocation_records()
     test_optimizer_pipeline_and_loop_execution()
     test_optimized_runtime_cache_revision()
+    test_linker_object_cache_reuses_and_invalidates()
     test_binary_operators_associate_left_except_power()
     print("Compiler regression tests passed.")

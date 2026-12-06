@@ -1,6 +1,6 @@
 Metadata-Version: 2.4
 Name: cpyte
-Version: 4.8.1
+Version: 4.8.2
 Summary: The Cpyte programming language compiler
 Author: Hoang Duy Tung
 License: MIT
@@ -13,6 +13,13 @@ Requires-Dist: pygls>=1.3.1
 NOTICE: It seems cpyte has been going through a lot of changes, including the OOP work which was quite fabulous and python-like. I liked how the syntax changes very interestingly and made the language better. However, after a lot of experimentation and many breaking changes, I've decided that the syntax lock is now settled. The language is being stabilized, and development will slow down as we focus on reliability and polish instead of constant churn. After that, improvements will be delivered through the @std/improvements package with the extension hook framework.
 
 Check out the official documentation [here](https://gitea.5gnew.io.vn/Cpyte-Project/Cpyte/src/branch/main/source/cpyte/cpy_language_documentation.md).
+
+## Install
+
+- **PyPI:** `pip install cpyte` (installs the compiler; provides the `cpy` command).
+- **CPM (stdlib/extensions):** install `cpyte-cpm` (`pip install cpyte-cpm`) then `cpm add @std/<package>` in a project.
+- **GUI installer (Windows / Linux / macOS):** the [WEW-installer](https://github.com/Cpyte/Cpyte-installer) provides a one-shot PyQt6 installer that can install `cpyte`, `cpyte-cpm`, selected `@std/*` packages, and a working C toolchain (including the immutable-distro/Bazzite Homebrew or per-user LLVM binary fallback).
+
 
 ## Package Extensions
 
@@ -86,6 +93,21 @@ Run any example with:
 cpy examples/<filename>.cpy
 ```
 
+## Editor tooling
+
+The `cpyte.lsp_server` module provides a pygls language server over stdio by
+default (`--tcp` and `--ws` are also available):
+
+```bash
+python -m cpyte.lsp_server
+```
+
+It exposes diagnostics, cursor-aware completion (locals, members, globals,
+imports, built-ins, types, keywords, and call snippets), hover, signature help,
+formatting, document/workspace symbols, definition/references/implementation,
+rename with safe quick fixes, folding ranges, inlay hints, and code actions.
+Restart the language server after upgrading cpyte so it loads the new analyzer.
+
 ## Note
 Cpyte is experimental software. The compiler is continuously tested with fuzzing and a regression corpus, and every release is published to PyPI and Gitea.
 
@@ -107,7 +129,7 @@ The compiler auto-discovers a C compiler (`clang` → `cc` → `gcc`) and system
 
 ## Continuous Integration
 
-GitHub Actions (see `.github/workflows/code_quality.yml`) builds and runs a curated, cross-platform regression corpus on Ubuntu (x86_64 + arm64), macOS (x86_64 + arm64), and Windows. `ci_test.py` AOT-compiles each program with the system linker and executes the result to exercise the full pipeline — lexer, parser, semantic analysis, LLVM codegen, the C and GC runtimes, and linking.
+GitHub Actions (see `.github/workflows/code_quality.yml`) builds and runs a curated, cross-platform regression corpus on Ubuntu (x86_64 + arm64), macOS arm64, and Windows x86_64. The macOS x86_64 leg is intentionally absent: current llvmlite wheels and Apple clang IR attributes are incompatible for the JIT. `ci_test.py` AOT-compiles each program with the system linker and executes the result to exercise the full pipeline — lexer, parser, semantic analysis, LLVM codegen, the C and GC runtimes, and linking.
 
 ## CI Benchmark Results
 
@@ -116,24 +138,24 @@ measurement from any historical benchmark results and is collected on the
 dedicated benchmark runner.
 
 <!-- CPYTE_CI_BENCHMARKS_START -->
-Latest run: [1d3eae11d67d](https://github.com/Cpyte/Cpyte/actions/runs/43207132063) · updated 2026-11-15 09:45 UTC
+Latest run: [3dc091ea9e58](https://github.com/Cpyte/Cpyte/actions/runs/45900572667) · updated 2026-11-26 21:56 UTC
 
 | Benchmark | C | Cpy | Python | Cpy/C | Python/C |
 |---|---:|---:|---:|---:|---:|
-| `array_sum` | 6.47ms | 6.38ms | 247.94ms | 0.99x | 38.30x |
-| `bitwise_mix` | 2.58ms | 2.69ms | 698.18ms | 1.04x | 270.82x |
-| `branch_mix` | 4.11ms | 4.35ms | 445.52ms | 1.06x | 108.32x |
-| `call_overhead` | 2.58ms | 3.15ms | 344.81ms | 1.22x | 133.65x |
-| `fib_iterative` | 16.47ms | 16.60ms | 11.184s | 1.01x | 679.05x |
-| `fib_recursive` | 163.17ms | 832.00us | 7.292s | 0.01x | 44.69x |
-| `float_math` | 5.76ms | 5.89ms | 256.63ms | 1.02x | 44.58x |
-| `integer_mix` | 3.23ms | 3.15ms | 394.71ms | 0.98x | 122.35x |
-| `loop_sum` | 685.00us | 768.00us | 2.797s | 1.12x | 4082.65x |
-| `matrix_mult` | 3.81ms | 3.77ms | 1.784s | 0.99x | 468.44x |
-| `mem_alloc` | 671.00us | 751.00us | 16.96ms | 1.12x | 25.27x |
-| `prime_count` | 66.63ms | 77.80ms | 1.812s | 1.17x | 27.19x |
-| `quicksort` | 1.86ms | 2.28ms | 29.36ms | 1.23x | 15.80x |
-| `string_concat` | 741.00us | 810.00us | 25.71ms | 1.09x | 34.70x |
+| `array_sum` | 6.47ms | 6.34ms | 246.29ms | 0.98x | 38.04x |
+| `bitwise_mix` | 2.59ms | 2.69ms | 685.20ms | 1.04x | 264.45x |
+| `branch_mix` | 4.11ms | 4.36ms | 439.85ms | 1.06x | 107.15x |
+| `call_overhead` | 2.60ms | 3.20ms | 353.22ms | 1.23x | 135.65x |
+| `fib_iterative` | 16.41ms | 16.59ms | 11.101s | 1.01x | 676.41x |
+| `fib_recursive` | 161.82ms | 826.00us | 7.258s | 0.01x | 44.86x |
+| `float_math` | 5.75ms | 5.86ms | 247.33ms | 1.02x | 42.98x |
+| `integer_mix` | 3.23ms | 3.17ms | 402.67ms | 0.98x | 124.59x |
+| `loop_sum` | 688.00us | 783.00us | 2.813s | 1.14x | 4088.83x |
+| `matrix_mult` | 3.82ms | 3.76ms | 1.830s | 0.98x | 479.03x |
+| `mem_alloc` | 674.00us | 756.00us | 17.19ms | 1.12x | 25.51x |
+| `prime_count` | 66.64ms | 77.56ms | 1.795s | 1.16x | 26.93x |
+| `quicksort` | 1.87ms | 2.31ms | 29.38ms | 1.24x | 15.75x |
+| `string_concat` | 740.00us | 831.00us | 25.77ms | 1.12x | 34.82x |
 
 Process wall time includes startup. These are measurements from the dedicated `cpyte-official-runner-1`, not the historical benchmark figures elsewhere in this README; results can vary with host load and software versions.
 <!-- CPYTE_CI_BENCHMARKS_END -->

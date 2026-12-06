@@ -1,5 +1,22 @@
 # Notes
 
+## Dec 6 2026: v4.8.2 patch release (AOT compile-time cache)
+
+- Released as **v4.8.2** (patch bump from 4.8.1). This ships the AOT
+  compile-time optimization: `Linker.compile_c(..., cache=True)` content-
+  addressed object cache for runtime/C objects, parallel `cpy build` C jobs,
+  and cached bignum IR in `cmd_build` (see Dec 5 2026 note below).
+- Version single-sourced in `source/cpyte/__init__.py` (`4.8.2`); `pyproject.toml`
+  derives via `dynamic = ["version"]`.
+- Built/published artifacts: wheel + sdist to PyPI and the Gitea package
+  registry (twine). Pushed commits/tag to `github` and `origin` (gitea).
+- Docs updated: README now includes an Install section pointing to PyPI,
+  `cpyte-cpm`, and the WEW-installer GUI (immutable-distro/Bazzite toolchain
+  fallback note lives in WEW-installer README).
+- Verification on this box (no clang/GMP/MPFR): `python3 test/test_compiler_regressions.py`
+  passed; gcc-based `cpy build` smoke build produced a runnable executable.
+  JIT / `ci_test.py` / `ci_bomb.py` not runnable here.
+
 ## Dec 5 2026: AOT object caching + parallel `cpy build`
 
 - **`cpy build` / `cpy --aot` recompiled the C runtime on every run.** On a

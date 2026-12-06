@@ -2,6 +2,13 @@ NOTICE: It seems cpyte has been going through a lot of changes, including the OO
 
 Check out the official documentation [here](https://gitea.5gnew.io.vn/Cpyte-Project/Cpyte/src/branch/main/source/cpyte/cpy_language_documentation.md).
 
+## Install
+
+- **PyPI:** `pip install cpyte` (installs the compiler; provides the `cpy` command).
+- **CPM (stdlib/extensions):** install `cpyte-cpm` (`pip install cpyte-cpm`) then `cpm add @std/<package>` in a project.
+- **GUI installer (Windows / Linux / macOS):** the [WEW-installer](https://github.com/Cpyte/Cpyte-installer) provides a one-shot PyQt6 installer that can install `cpyte`, `cpyte-cpm`, selected `@std/*` packages, and a working C toolchain (including the immutable-distro/Bazzite Homebrew or per-user LLVM binary fallback).
+
+
 ## Package Extensions
 
 Cpyte supports a package extension system that allows packages to extend the compiler with custom keywords, operators, and compiler hooks. Packages can provide:

@@ -2,17 +2,25 @@
 
 ## Dec 6 2026: v4.8.2 patch release (AOT compile-time cache)
 
-- Released as **v4.8.2** (patch bump from 4.8.1). This ships the AOT
-  compile-time optimization: `Linker.compile_c(..., cache=True)` content-
-  addressed object cache for runtime/C objects, parallel `cpy build` C jobs,
-  and cached bignum IR in `cmd_build` (see Dec 5 2026 note below).
+- Patch release **v4.8.2** (bump from 4.8.1). Ships the AOT compile-time
+  optimization: `Linker.compile_c(..., cache=True)` content-addressed object
+  cache for runtime/C objects, parallel `cpy build` C jobs, and cached bignum
+  IR in `cmd_build` (see Dec 5 2026 note below).
 - Version single-sourced in `source/cpyte/__init__.py` (`4.8.2`); `pyproject.toml`
   derives via `dynamic = ["version"]`.
-- Built/published artifacts: wheel + sdist to PyPI and the Gitea package
-  registry (twine). Pushed commits/tag to `github` and `origin` (gitea).
-- Docs updated: README now includes an Install section pointing to PyPI,
-  `cpyte-cpm`, and the WEW-installer GUI (immutable-distro/Bazzite toolchain
-  fallback note lives in WEW-installer README).
+- Release artifacts: wheel + sdist built via `python -m build`; verify with
+  `unzip -p dist/cpyte-4.8.2-*.whl cpyte/__init__.py` and METADATA Version.
+  Publish with `twine upload --repository pypi dist/cpyte-4.8.2*` and
+  `twine upload --repository gitea dist/cpyte-4.8.2*`.
+- Docs updated: README now includes an Install section (PyPI `pip install cpyte`,
+  `cpyte-cpm` for stdlib/extensions, and the WEW-installer GUI).
+- Installer note (remember): WEW-installer lives at `../WEW-installer` /
+  https://github.com/Cpyte/Cpyte-installer. It can install `cpyte`, `cpyte-cpm`,
+  selected `@std/*` packages, and a C toolchain; on immutable distros (Bazzite /
+  Silverblue / Kinoite / CoreOS) it falls back to per-user Homebrew
+  (`brew install llvm gmp mpfr openssl`) or the official LLVM binary extracted to
+  `~/.local/share/cpyte-installer/llvm` and linked into `~/.local/bin`.
+  Cpyte discovers GMP/MPFR headers via `brew --prefix`.
 - Verification on this box (no clang/GMP/MPFR): `python3 test/test_compiler_regressions.py`
   passed; gcc-based `cpy build` smoke build produced a runnable executable.
   JIT / `ci_test.py` / `ci_bomb.py` not runnable here.

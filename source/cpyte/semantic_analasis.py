@@ -453,7 +453,14 @@ class Reporter:
 
 
 class Symbol:
-    __slots__ = ("const_value", "dynamic", "initialized", "kind", "node", "type")
+    __slots__ = (
+        "const_value",
+        "dynamic",
+        "initialized",
+        "kind",
+        "node",
+        "type",
+    )
 
     def __init__(
         self, kind: str, type_: str | None = None, node=None, initialized: bool = True
@@ -4864,14 +4871,11 @@ class SemanticAnalyzer:
                         and existing.node is not None
                         and isinstance(existing.node, (VarDecl, Assign))
                     ):
-                        # Promote the variable to dynamic: once a variable holds
-                        # a value of a different type it becomes a runtime-typed
-                        # (dynamic) variable. Subsequent assignments of any type
-                        # are then allowed.
                         existing.dynamic = True
                         existing.initialized = True
                         self._promoted_vars.add(self._promoted_key(name))
-                        existing.node.dynamic = True
+                        if existing.node is not None:
+                            setattr(existing.node, "dynamic", True)
                     else:
                         self.error(
                             f"cannot assign `{val_type}` to variable `{name}` of type `{existing.type}`",

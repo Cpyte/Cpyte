@@ -3210,8 +3210,6 @@ def parse_statement(tokens: list[Token], pos: int):
             try:
                 return parse_var_decl(tokens, pos)
             except TernaryParseError:
-                # A malformed ternary in the initializer is a genuine error,
-                # not the `int x` vs `int(x)` ambiguity this probe resolves.
                 raise
             except ParseError:
                 pass

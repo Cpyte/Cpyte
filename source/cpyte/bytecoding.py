@@ -3287,8 +3287,21 @@ class LLVM:
             idx = self.builder.ptrtoint(idx, _i64)
         elif isinstance(idx.type, (ir.DoubleType, ir.FloatType)):
             idx = self.builder.fptosi(idx, _i64)
+        # When the array element type is statically known, cast the base to a
+        # typed element pointer for clearer IR (and to avoid accidental i8*
+        # arith assumptions in some paths). Runtime/data layout is unchanged.
+        arr_t = _bc_array_norm(getattr(node.obj, "inferred_type", None) or "")
+        if arr_t.endswith("[]") and arr_t != "dynamic[]":
+            elem_t = arr_t[:-2]
+            try:
+                llvm_elem = self.llvm_type(elem_t)
+                if isinstance(obj.type, ir.PointerType) and obj.type != ir.PointerType(
+                    llvm_elem
+                ):
+                    obj = self.builder.bitcast(obj, ir.PointerType(llvm_elem))
+            except Exception:
+                pass
         # inbounds=True enables LLVM auto-vectorization via strength reduction
-        # LLVM will transform base[i] into pointer arithmetic when profitable
         return self.builder.gep(obj, [idx], inbounds=True)
 
     @register_emitter(Attr)
@@ -7161,12 +7174,9 @@ class LLVM:
         return self.builder.call(fn, [str_val, sep_val])
 
     def _emit_builtin_len(self, node):
-        """len(x) — strlen() for a `str`, else the registered element count.
-
-        For an array it uses the array-length side table (cpyte_array_len), so
-        it works for `range()`, list literals and `str_split()` results. Not
-        supported (semantically rejected) on fixed-size local arrays or
-        raw/C buffers that were never length-registered."""
+        """len(x) — strlen() for a `str`; for header-allocated arrays load the
+        length from the runtime array header (no call). Falls back to
+        cpyte_array_len for unknown/runtime cases."""
         arg = node.args[0]
         cls = self._static_obj_class(arg)
         if cls and self._dunder_fn_name(cls, "__len__") is not None:
@@ -7177,10 +7187,21 @@ class LLVM:
             )
             return self.emit(call)
         arg_val = self.emit(node.args[0])
-        # A string has no array-length record; it is just a NUL-terminated
-        # buffer, so measure it directly. _get_strlen_fn already returns i64.
+        inferred = _bc_array_norm(getattr(arg, "inferred_type", None) or "")
+        # A string has no array-length record; measure directly.
         if getattr(arg, "inferred_type", None) == "str":
             return self.builder.call(self._get_strlen_fn(), [arg_val])
+        # General: for any array-typed value (T[] / normalized), our runtime
+        # allocates a length-prefixed header of 16 bytes before the data pointer.
+        if inferred.endswith("[]") or inferred == "dynamic[]":
+            if arg_val.type != _i8ptr:
+                arg_val = self.builder.bitcast(arg_val, _i8ptr)
+            # header = (i8*)arr - 16; len = *((i64*)header)
+            hdr_ptr = self.builder.gep(
+                arg_val, [ir.Constant(_i64, -16)], inbounds=False
+            )
+            len_ptr = self.builder.bitcast(hdr_ptr, ir.PointerType(_i64))
+            return self.builder.load(len_ptr)
         if arg_val.type != _i8ptr:
             arg_val = self.builder.bitcast(arg_val, _i8ptr)
         fn = self.functions.get("cpyte_array_len")

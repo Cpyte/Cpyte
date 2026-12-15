@@ -827,7 +827,11 @@ class LLVM:
         if getattr(node, "inferred_type", "") == t:
             return True
         if isinstance(node, Variable):
-            return self.local_types.get(node.name, "") == t
+            return (
+                self.local_types.get(node.name)
+                or self._global_var_types.get(node.name)
+                or ""
+            ) == t
         return False
 
     def _is_big(self, node):
@@ -934,6 +938,14 @@ class LLVM:
         # instead of allocas local to the init function.
         self._const_init_fn = None
         self._global_const_init = False
+        # Top-level NON-const variables are lowered to LLVM module globals
+        # (during `emit_program`, before any function body) so functions called
+        # later can read/write them. `_global_decl_ids` identifies the VarDecl
+        # nodes that own a hoisted global (their initializer still runs in
+        # `main`, storing into the global) and `_global_var_types` remembers
+        # the declared cpy type for assignment coercion.
+        self._global_decl_ids: set[int] = set()
+        self._global_var_types: dict[str, str] = {}
         self.locals = {}
         self.local_types = {}
         self.string_id = 0
@@ -1831,6 +1843,47 @@ class LLVM:
         _collect_ccodes(toplevel)
         _collect_ccodes(funcdefs)
 
+        # ---- Top-level variables must exist BEFORE function bodies ----
+        # Top-level statements are lowered into `main` *after* every function
+        # body has been emitted, so a plain global (`int G = 5`) referenced
+        # from a function used to hit `Undefined variable 'G' at codegen`.
+        # Hoist every eligible top-level declaration to an LLVM module global
+        # now; its initializer stays in the statement stream (prepended to
+        # `main`) where `emit_vardecl` stores into the global instead of
+        # allocating a function-local slot.
+        _global_names: set[str] = set()
+        for node in toplevel:
+            if not isinstance(node, VarDecl):
+                continue
+            if getattr(node, "is_const", False) or getattr(node, "dynamic", False):
+                continue
+            if node.name in self.global_vars or node.name in _global_names:
+                continue
+            prev_module = self._cur_module
+            self._cur_module = getattr(node, "module", None) or prev_module
+            try:
+                ty = self.llvm_type(node.var_type)
+                init = ir.Constant(ty, None)
+            except Exception:
+                ty = None
+            finally:
+                self._cur_module = prev_module
+            if ty is None or isinstance(ty, ir.VoidType):
+                continue
+            gv = ir.GlobalVariable(self.module, ty, name=f"__global_{node.name}")
+            gv.initializer = init
+            self.global_vars[node.name] = gv
+            self._global_var_types[node.name] = _bc_array_norm(node.var_type)
+            _global_names.add(node.name)
+        for node in toplevel:
+            if (
+                isinstance(node, VarDecl)
+                and not getattr(node, "is_const", False)
+                and not getattr(node, "dynamic", False)
+                and node.name in self._global_var_types
+            ):
+                self._global_decl_ids.add(id(node))
+
         # ---- Global constants must exist BEFORE function bodies ----
         # Top-level statements are normally lowered into `main` *after* every
         # function body has been emitted, so a global `int (X) = 5` used inside
@@ -1997,7 +2050,11 @@ class LLVM:
                 return self._char_to_str(val)
             ut = getattr(node, "inferred_type", None)
             if isinstance(node, Variable):
-                ut = self.local_types.get(node.name) or ut
+                ut = (
+                    self.local_types.get(node.name)
+                    or self._global_var_types.get(node.name)
+                    or ut
+                )
             if ut in ("uint64", "size_t", "uintptr_t"):
                 return self.builder.call(
                     self.functions["str_of_uint64"], [self._extend_to_i64(val, True)]
@@ -3050,6 +3107,9 @@ class LLVM:
             ptr = self.locals.get(name)
             if ptr is not None:
                 return ptr
+            gv = self.global_vars.get(name)
+            if gv is not None:
+                return gv
             ssa = self.ssa_values.pop(name, None)
             if ssa is not None:
                 ptr = self._alloca(ssa.type, name)
@@ -3222,7 +3282,7 @@ class LLVM:
         if cls and self._dunder_fn_name(cls, "__getitem__") is not None:
             obj_decl = None
             if isinstance(node.obj, Variable):
-                obj_decl = self.local_types.get(node.obj.name)
+                obj_decl = self._declared_type_of(node.obj)
             obj_decl = obj_decl or getattr(node.obj, "inferred_type", None)
             if not (obj_decl and str(obj_decl).endswith("[]")):
                 call = Call(
@@ -3359,12 +3419,12 @@ class LLVM:
 
     def _struct_name_from_node(self, node) -> str | None:
         if isinstance(node, Variable):
-            declared = self.local_types.get(node.name, "")
+            declared = self._declared_type_of(node) or ""
             if declared:
                 return self._base_type_name(declared)
         if isinstance(node, Deref):
             if isinstance(node.operand, Variable):
-                declared = self.local_types.get(node.operand.name, "")
+                declared = self._declared_type_of(node.operand) or ""
                 if declared.endswith("*"):
                     base = declared[:-1]
                     return self._base_type_name(base)
@@ -3426,6 +3486,9 @@ class LLVM:
             ptr = self.locals.get(name)
             if ptr is not None:
                 return ptr
+            gv = self.global_vars.get(name)
+            if gv is not None:
+                return gv
             ssa = self.ssa_values.get(name)
             if ssa is not None:
                 ptr = self._alloca(ssa.type, name)
@@ -4436,12 +4499,12 @@ class LLVM:
     def _declared_type_of(self, node):
         t = getattr(node, "inferred_type", None)
         if isinstance(node, Variable) and not t:
-            t = self.local_types.get(node.name)
+            t = self.local_types.get(node.name) or self._global_var_types.get(node.name)
         return t
 
     @staticmethod
     def _is_pointer_decl_type(t):
-        return isinstance(t, str) and (t.endswith("*") or t.endswith("[]"))
+        return isinstance(t, str) and (t.endswith(("*", "[]")))
 
     def _pointer_arith_elem_size(self, ptr_val):
         """Byte size of an LLVM pointer's pointee (defaults to 1).
@@ -6323,6 +6386,44 @@ class LLVM:
         except Exception:
             return None
 
+    def _emit_global_store(self, name, value_node):
+        """Store `value_node` into a hoisted top-level global named *name*.
+
+        Returns True when the name resolves to a module global (so the caller
+        should stop); False leaves normal local/SSA handling in charge.
+        """
+        gv = self.global_vars.get(name)
+        if gv is None:
+            return False
+        value = self.emit(value_node)
+        pointee = self._pointee_type(gv)
+        if pointee is not None and value.type != pointee:
+            decl_ty = self._global_var_types.get(name)
+            if decl_ty in ("big", "ubig") and not self._is_biglike(value_node):
+                src_t = getattr(value_node, "inferred_type", None)
+                value = (
+                    self._promote_to_ubig(value)
+                    if decl_ty == "ubig"
+                    else self._promote_to_big(value, src_t)
+                )
+            elif isinstance(value.type, ir.PointerType) and isinstance(
+                pointee, ir.PointerType
+            ):
+                # Re-unify distinct pointer type objects that print the same
+                # (`ptr` vs `_TypedPointerType`), then fall back to coercion.
+                value = self.builder.bitcast(value, pointee)
+                if value.type != pointee:
+                    value = self._coerce_store(value, pointee)
+            else:
+                value = self._coerce_store(
+                    value, pointee, self._is_unsigned_node(value_node)
+                )
+        var_type = self._global_var_types.get(name)
+        if var_type in _I64_EXTEND_TYPES:
+            value = self._extend_to_i64(value)
+        self.builder.store(value, gv)
+        return True
+
     @register_emitter(Assign)
     def emit_assign(self, node):
         if (
@@ -6516,6 +6617,8 @@ class LLVM:
                 cv = _const_int_value(node.value)
                 self._set_const_prop(name, cv)
                 return None
+            if self._emit_global_store(name, node.value):
+                return None
             value = self.emit(node.value)
             ssa = self.ssa_values.pop(name, None)
             ptr = self._alloca(value.type, name)
@@ -6575,6 +6678,8 @@ class LLVM:
                     value = self._extend_to_i64(value)
                 self.builder.store(value, ptr)
                 self._set_const_prop(name, _const_int_value(node.value))
+                return None
+            if self._emit_global_store(name, node.value):
                 return None
             value = self.emit(node.value)
             ssa = self.ssa_values.pop(name, None)
@@ -8462,8 +8567,16 @@ class LLVM:
             else:
                 self._declare_const(node.name, ir.Constant(ty, 0))
             return
-        ptr = self._alloca(ty, name=node.name)
-        self._declare_local(node.name, ptr, _bc_array_norm(node.var_type))
+        if id(node) in self._global_decl_ids:
+            # Hoisted top-level variable: store through the module global
+            # created in `emit_program` instead of allocating a local slot.
+            ptr = self.global_vars[node.name]
+            pointee = self._pointee_type(ptr)
+            if pointee is not None:
+                ty = pointee
+        else:
+            ptr = self._alloca(ty, name=node.name)
+            self._declare_local(node.name, ptr, _bc_array_norm(node.var_type))
         if node.init:
             if not self.no_userspace and self._is_dynamic_expr(node.init):
                 value = self._unbox_dyn_to(node.init, node.var_type)
@@ -8526,18 +8639,24 @@ class LLVM:
                 ) and isinstance(ty, ir.IntType):
                     value = self.builder.fptosi(value, ty)
             self.builder.store(value, ptr)
-            self._set_const_prop(node.name, _const_int_value(node.init))
-            if _const_int_value(node.init) is None and node.var_type in (
-                "float",
-                "double",
-            ):
-                fv = _const_fp_value(node.init)
-                if fv is not None:
-                    self._const_prop_f[node.name] = fv
+            if id(node) in self._global_decl_ids:
+                # A global may be mutated by any later call, so it must never
+                # participate in straight-line constant propagation.
+                self._const_prop.pop(node.name, None)
+                self._const_prop_f.pop(node.name, None)
+            else:
+                self._set_const_prop(node.name, _const_int_value(node.init))
+                if _const_int_value(node.init) is None and node.var_type in (
+                    "float",
+                    "double",
+                ):
+                    fv = _const_fp_value(node.init)
+                    if fv is not None:
+                        self._const_prop_f[node.name] = fv
+                    else:
+                        self._const_prop_f.pop(node.name, None)
                 else:
                     self._const_prop_f.pop(node.name, None)
-            else:
-                self._const_prop_f.pop(node.name, None)
         elif isinstance(ty, ir.PointerType):
             self.builder.store(ir.Constant(ty, None), ptr)
         elif isinstance(ty, (ir.IntType, ir.FloatType, ir.DoubleType)):

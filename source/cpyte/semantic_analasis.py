@@ -1243,6 +1243,26 @@ class SemanticAnalyzer:
                             node.name, Symbol("type_alias", node.target_type, node)
                         )
                         self._forward_names.add(node.name)
+            elif isinstance(node, VarDecl):
+                if node.name and node.name not in self._forward_names:
+                    if self.globals.lookup_local(node.name) is None:
+                        sym = Symbol(
+                            "const" if node.is_const else "variable",
+                            node.var_type,
+                            node,
+                        )
+                        self.globals.define(node.name, sym)
+                        self._forward_names.add(node.name)
+            elif isinstance(node, VarDecl):
+                if node.name and node.name not in self._forward_names:
+                    if self.globals.lookup_local(node.name) is None:
+                        sym = Symbol(
+                            "const" if node.is_const else "variable",
+                            node.var_type,
+                            node,
+                        )
+                        self.globals.define(node.name, sym)
+                        self._forward_names.add(node.name)
 
     def _promoted_key(self, name: str) -> tuple:
         """Promotion identity is scoped to the enclosing function so that a

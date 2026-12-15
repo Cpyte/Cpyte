@@ -958,6 +958,101 @@ def test_optimized_runtime_cache_revision():
         assert legacy_path.read_text() == legacy_ir
 
 
+def test_clang_special_float_constants_are_parseable():
+    """Newer clang prints `+qnan`/`-qnan`/`+inf`/`-inf`/`+snan`/`-snan`.
+
+    llvmlite's bundled LLVM parser only accepts hexadecimal bit patterns, so
+    clang -emit-llvm output containing a NaN/inf constant used to fail the JIT
+    with `expected value token` (seen as `phi double [ +qnan, ... ]`).
+    `_remove_probe_stack_ir` must rewrite every special token while leaving
+    string literals untouched.
+    """
+    from cpyte.generate_bc import _remove_probe_stack_ir
+
+    ir = (
+        "; clang -emit-llvm output\n"
+        '@label = private constant [13 x i8] c"double +qnan\\00"\n'
+        "define double @nan_d() {\n  ret double +qnan\n}\n"
+        "define float @nan_f() {\n  ret float -qnan\n}\n"
+        "define double @inf_d() {\n  ret double +inf\n}\n"
+        "define float @inf_f() {\n  ret float -inf\n}\n"
+        "define double @snan_d() {\n  ret double +snan\n}\n"
+        "define float @snan_f() {\n  ret float -snan\n}\n"
+        "define half @snan_h() {\n  ret half +snan\n}\n"
+        "define bfloat @snan_bf() {\n  ret bfloat -snan\n}\n"
+        "define x86_fp80 @nan_x() {\n  ret x86_fp80 +qnan\n}\n"
+        "define x86_fp80 @inf_x() {\n  ret x86_fp80 -inf\n}\n"
+        "define fp128 @snan_q() {\n  ret fp128 +snan\n}\n"
+        "define double @phi_d(i1 %c) {\n"
+        "entry:\n  br i1 %c, label %a, label %b\n"
+        "a:\n  br label %join\n"
+        "b:\n  br label %join\n"
+        "join:\n"
+        "  %r = phi double [ 0.000000e+00, %a ], [ +qnan, %b ]\n"
+        "  ret double %r\n"
+        "}\n"
+        "define float @phi_f(i1 %c) {\n"
+        "entry:\n  br i1 %c, label %a, label %b\n"
+        "a:\n  br label %join\n"
+        "b:\n  br label %join\n"
+        "join:\n"
+        "  %r = phi float [ 0.000000e+00, %a ], [ +snan, %b ]\n"
+        "  ret float %r\n"
+        "}\n"
+        "define x86_fp80 @phi_x(i1 %c) {\n"
+        "entry:\n  br i1 %c, label %a, label %b\n"
+        "a:\n  br label %join\n"
+        "b:\n  br label %join\n"
+        "join:\n"
+        "  %r = phi x86_fp80 [ 0xK3FFF8000000000000000, %a ], [ +qnan, %b ]\n"
+        "  ret x86_fp80 %r\n"
+        "}\n"
+    )
+    rewritten = _remove_probe_stack_ir(ir)
+    for type_name in (
+        "double",
+        "float",
+        "half",
+        "bfloat",
+        "x86_fp80",
+        "fp128",
+    ):
+        for token in ("+qnan", "-qnan", "+inf", "-inf", "+snan", "-snan"):
+            assert f"ret {type_name} {token}" not in rewritten, (type_name, token)
+    # No special token may survive outside a quoted string.
+    unquoted = "".join(rewritten.split('"')[::2])
+    for token in ("+qnan", "-qnan", "+inf", "-inf", "+snan", "-snan"):
+        assert token not in unquoted, token
+    # String contents must survive verbatim.
+    assert 'c"double +qnan\\00"' in rewritten
+    assert "ret double 0x7FF8000000000000" in rewritten
+    assert "ret float 0xFFF8000000000000" in rewritten
+    assert "ret double 0x7FF0000000000000" in rewritten
+    assert "ret float 0xFFF0000000000000" in rewritten
+    # A signalling NaN payload must fit the declared type exactly.
+    assert "ret double 0x7FF0000000000001" in rewritten
+    assert "ret float 0xFFF0000020000000" in rewritten
+    assert "ret half 0x7FF0040000000000" in rewritten
+    assert "ret bfloat 0xFFF0200000000000" in rewritten
+    assert "ret x86_fp80 0xK7FFFC0000000000000000" in rewritten
+    assert "ret x86_fp80 0xKFFFF8000000000000000" in rewritten
+    assert "ret fp128 0xL7FFF0000000000000000000000000001" in rewritten
+    # The type of a later phi entry comes from the phi itself.
+    assert (
+        "phi double [ 0.000000e+00, %a ], [ 0x7FF8000000000000, %b ]"
+        in rewritten
+    )
+    assert (
+        "phi float [ 0.000000e+00, %a ], [ 0x7FF0000020000000, %b ]"
+        in rewritten
+    )
+    assert (
+        "phi x86_fp80 [ 0xK3FFF8000000000000000, %a ], "
+        "[ 0xK7FFFC0000000000000000, %b ]" in rewritten
+    )
+    llvm.parse_assembly(rewritten).verify()
+
+
 def test_linker_object_cache_reuses_and_invalidates():
     """AOT runtime objects are cached by content, compiler and flags.
 
@@ -1144,6 +1239,31 @@ def test_binary_operators_associate_left_except_power():
     assert render(iterative) == "((a MINUS b) PLUS c)"
 
 
+def test_top_level_globals_are_module_globals():
+    # A top-level NON-const variable must become an LLVM module global so a
+    # function body (emitted before `main`'s top-level statements) can read and
+    # write it. It used to be folded into `main` as an alloca, so a function
+    # referencing it failed codegen with `Undefined variable`.
+    ir = compile_program(
+        "int G = 5\n"
+        "\n"
+        "def read_g() -> int:\n"
+        "    return G\n"
+        "\n"
+        "def set_g(v int) -> void:\n"
+        "    G = v\n"
+        "\n"
+        "def main() -> int:\n"
+        "    return read_g()\n"
+    )
+    assert '@"__global_G" = global i32 0' in ir
+    # The initializer still runs in `main` (store into the global) ...
+    assert 'store i32 5, i32* @"__global_G"' in ir
+    # ... and function bodies read/write the same module global, not an alloca.
+    assert 'load i32, i32* @"__global_G"' in ir
+    assert 'store i32 %"v.1", i32* @"__global_G"' in ir
+
+
 if __name__ == "__main__":
     test_extensions_disabled_api()
     test_runtime_hook_legacy_signature_is_supported_with_notice()
@@ -1175,6 +1295,8 @@ if __name__ == "__main__":
     test_sef_checker_rejects_truncated_relocation_records()
     test_optimizer_pipeline_and_loop_execution()
     test_optimized_runtime_cache_revision()
+    test_clang_special_float_constants_are_parseable()
     test_linker_object_cache_reuses_and_invalidates()
     test_binary_operators_associate_left_except_power()
+    test_top_level_globals_are_module_globals()
     print("Compiler regression tests passed.")

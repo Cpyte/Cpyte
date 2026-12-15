@@ -45,7 +45,108 @@ except ImportError:
     print_ok = print
 
 
+# Newer clang versions print special floating-point constants using the
+# LLVM 23 `+qnan` / `-qnan` / `+snan` / `-snan` / `+inf` / `-inf` syntax in
+# the textual IR. The llvmlite binding bundled with cpyte tracks an older
+# LLVM whose parser only understands hexadecimal bit patterns, so parsing
+# clang output that contains one of those tokens dies with
+# `expected value token` (e.g. `phi double [ +qnan, ... ]`). Rewrite each
+# special constant to a hexadecimal bit pattern the parser accepts.
+#
+# The token is matched on its own (not only right after the type) because a
+# `phi` prints its type once before the incoming list and the special constant
+# can be in a later entry, e.g. `phi double [ 0.0, %a ], [ +qnan, %b ]`. The
+# type is recovered by scanning left on the same line; clang never wraps an
+# instruction, so the nearest type keyword is the constant's type.
+_FP_SPECIAL_TOKEN_RE = re.compile(r"(?<![\w.])[+-](qnan|snan|inf)(?![\w.])")
+_FP_TYPE_RE = re.compile(
+    r"(?<![\w.])(float|double|half|bfloat|x86_fp80|fp128)(?![\w.])"
+)
+
+# LLVM accepts a hexadecimal bit pattern for a floating point constant but
+# requires it to be exactly representable in the declared type.  `float`,
+# `half` and `bfloat` literals are written with a double-width pattern; a
+# quiet NaN or infinity round-trips exactly, but a signalling NaN must have
+# its payload shifted/zeroed down to the narrower mantissa or the parser
+# rejects it ("floating point constant invalid for type").  `x86_fp80` and
+# `fp128` use their own native-width `0xK`/`0xL` encodings.
+_FP_SPECIAL_BITS = {
+    "double": {
+        ("+", "qnan"): "0x7FF8000000000000",
+        ("-", "qnan"): "0xFFF8000000000000",
+        ("+", "snan"): "0x7FF0000000000001",
+        ("-", "snan"): "0xFFF0000000000001",
+        ("+", "inf"): "0x7FF0000000000000",
+        ("-", "inf"): "0xFFF0000000000000",
+    },
+    "float": {
+        ("+", "qnan"): "0x7FF8000000000000",
+        ("-", "qnan"): "0xFFF8000000000000",
+        ("+", "snan"): "0x7FF0000020000000",
+        ("-", "snan"): "0xFFF0000020000000",
+        ("+", "inf"): "0x7FF0000000000000",
+        ("-", "inf"): "0xFFF0000000000000",
+    },
+    "half": {
+        ("+", "qnan"): "0x7FF8000000000000",
+        ("-", "qnan"): "0xFFF8000000000000",
+        ("+", "snan"): "0x7FF0040000000000",
+        ("-", "snan"): "0xFFF0040000000000",
+        ("+", "inf"): "0x7FF0000000000000",
+        ("-", "inf"): "0xFFF0000000000000",
+    },
+    "bfloat": {
+        ("+", "qnan"): "0x7FF8000000000000",
+        ("-", "qnan"): "0xFFF8000000000000",
+        ("+", "snan"): "0x7FF0200000000000",
+        ("-", "snan"): "0xFFF0200000000000",
+        ("+", "inf"): "0x7FF0000000000000",
+        ("-", "inf"): "0xFFF0000000000000",
+    },
+    "x86_fp80": {
+        ("+", "qnan"): "0xK7FFFC0000000000000000",
+        ("-", "qnan"): "0xKFFFFC0000000000000000",
+        ("+", "snan"): "0xK7FFF8000000000000001",
+        ("-", "snan"): "0xKFFFF8000000000000001",
+        ("+", "inf"): "0xK7FFF8000000000000000",
+        ("-", "inf"): "0xKFFFF8000000000000000",
+    },
+    "fp128": {
+        ("+", "qnan"): "0xL7FFF8000000000000000000000000000",
+        ("-", "qnan"): "0xLFFFF8000000000000000000000000000",
+        ("+", "snan"): "0xL7FFF0000000000000000000000000001",
+        ("-", "snan"): "0xLFFFF0000000000000000000000000001",
+        ("+", "inf"): "0xL7FFF0000000000000000000000000000",
+        ("-", "inf"): "0xLFFFF0000000000000000000000000000",
+    },
+}
+
+
+def _rewrite_fp_special_constants(llvm_ir: str) -> str:
+    """Replace LLVM 23 ``+qnan``-style tokens with parseable hex constants.
+
+    LLVM string literals are skipped so a string whose contents happen to
+    contain e.g. ``double +qnan`` is never rewritten.  The declared type is
+    recovered from the nearest type keyword to the left on the same line, so
+    both ``ret double +qnan`` and later ``phi`` entries work.
+    """
+
+    def _sub(match):
+        segment = match.string
+        line_start = segment.rfind("\n", 0, match.start()) + 1
+        preceding_types = _FP_TYPE_RE.findall(segment[line_start : match.start()])
+        type_name = preceding_types[-1] if preceding_types else "double"
+        bits = _FP_SPECIAL_BITS[type_name][(match.group(0)[0], match.group(1))]
+        return bits
+
+    parts = llvm_ir.split('"')
+    for i in range(0, len(parts), 2):
+        parts[i] = _FP_SPECIAL_TOKEN_RE.sub(_sub, parts[i])
+    return '"'.join(parts)
+
+
 def _remove_probe_stack_ir(llvm_ir: str) -> str:
+    llvm_ir = _rewrite_fp_special_constants(llvm_ir)
     return re.sub(r'\s+"probe-stack"="[^"]*"', "", llvm_ir)
 
 

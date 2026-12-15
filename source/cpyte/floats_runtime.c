@@ -480,8 +480,14 @@ int cpy_float_cmp(const Float *left, const Float *right) {
     return result < 0 ? -1 : result > 0 ? 1 : 0;
 }
 
+static inline double cpy__nan_f64(void) {
+    union { uint64_t u; double d; } v;
+    v.u = 0x7FF8000000000000ULL;
+    return v.d;
+}
+
 double cpy_float_to_double(const Float *value) {
-    return value == NULL ? NAN : mpfr_get_d(value->value, MPFR_RNDN);
+    return value == NULL ? cpy__nan_f64() : mpfr_get_d(value->value, MPFR_RNDN);
 }
 
 char* cpy_float_to_string(const Float *value, int significant_digits) {

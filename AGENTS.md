@@ -1,5 +1,17 @@
 # Notes
 
+## Dec 15 2026: v4.8.3 patch release (global vars + LLVM 23 FP token compat)
+
+- Patch release **v4.8.3**. Fixes top-level non-const globals so they are
+  visible to function bodies (semantic predeclare + LLVM module globals) and
+  adds a regression (`test/test_global_var.cpy`, CI corpus + regression test).
+- Also includes verified compatibility fixes: rewrite clang/LLVM 23 special FP
+  tokens (`+qnan`/`-qnan`/`+snan`/`-snan`/`+inf`/`-inf`) in textual IR before
+  `llvmlite` parsing; accept `move` as a struct field name; make
+  `floats_runtime.c` NaN construction union-based.
+- Version single-sourced in `source/cpyte/__init__.py` (`4.8.3`).
+- Verified: `python3 test/test_compiler_regressions.py` and `ci_test.py` (41/41).
+
 ## Dec 6 2026: v4.8.2 patch release (AOT compile-time cache)
 
 - Patch release **v4.8.2** (bump from 4.8.1). Ships the AOT compile-time

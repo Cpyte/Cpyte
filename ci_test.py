@@ -32,6 +32,7 @@ CORPUS: tuple[str, ...] = (
     "examples/test2am9august.cpy",
     "test/test_auto.cpy",
     "test/test_global_const.cpy",
+    "test/test_global_var.cpy",
     "test/test_narrow_bitwise.cpy",
     "test/test_pointer_arith.cpy",
     "test/test_big.cpy",

@@ -1905,20 +1905,26 @@ def parse_struct_def(tokens: list[Token], pos: int):
         TokenType.EOF,
     ):
         field_type, pos = parse_type(tokens, pos)
-        if pos >= len(tokens) or tokens[pos].type != TokenType.IDENTIFIER:
+        if pos >= len(tokens):
+            raise ParseError("Expected field name", None)
+        t = tokens[pos]
+        if t.type == TokenType.IDENTIFIER:
+            field_name = t.value
+            assert field_name is not None
+            pos += 1
+        elif t.type == TokenType.KEYWORD and t.value == "move":
+            field_name = t.value
+            pos += 1
+        else:
             raise ParseError(
                 "Expected field name", tokens[pos] if pos < len(tokens) else None
             )
-        field_name = tokens[pos].value
-        assert field_name is not None
-        pos += 1
         field_type_str = (
             _type_to_str(field_type) if isinstance(field_type, tuple) else field_type
         )
         fields.append(Field(field_name, field_type_str, token=tok))
         if pos < len(tokens) and tokens[pos].type == TokenType.NEWLINE:
             pos += 1
-
     if pos < len(tokens) and tokens[pos].type == TokenType.DEDENT:
         pos += 1
 

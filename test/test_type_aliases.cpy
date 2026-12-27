@@ -3,6 +3,7 @@ type MyInt = int
 type MyInt2 = MyInt
 type MyStr = str
 type IntPtr = MyInt*
+type IntPtrPtr = IntPtr*
 type Triple = MyInt[3]
 type Byte = ubyte
 type Small = small
@@ -22,6 +23,7 @@ def bump(a: MyInt2, b: MyInt) -> MyInt:
 MyInt g = 10
 MyInt2 g2 = bump(g, 32)
 IntPtr gp = &g
+IntPtrPtr gpp = &gp
 MyStr greeting = "aliases ok"
 Triple arr = new MyInt[3]
 arr[0] = (MyInt)7
@@ -56,6 +58,7 @@ ULarge alias_ular = 16000000000000000000
 
 print(g2)
 print(*gp)
+print(**gpp)
 print(greeting)
 print(arr[0])
 print(box.tag)

@@ -320,29 +320,28 @@ class LLVM:
             self.struct_fields[name] = fields
             self._struct_nodes[name] = node
 
-    def _resolve_type_alias(self, t: str) -> str:
-        """Expand `type Alias = Base` declarations (including array/pointer suffixes)."""
-        if not isinstance(t, str) or not self._type_aliases:
-            return t
-        m = re.match(r"^(.*?)(\[\d*\]|\*|&)+$", t)
-        if m:
-            # Suffixes can themselves contain aliases; resolve base then re-attach.
-            base = t
-            suffixes = []
-            while True:
-                mm = re.match(r"^(.*?)(\[\d*\]|\*|&)$", base)
-                if mm is None:
-                    break
-                base, suf = mm.group(1), mm.group(2)
-                suffixes.append(suf)
-            suffixes.reverse()
-            return self._resolve_type_alias(base) + "".join(suffixes)
-        seen = set()
-        #Actually t not in seen is useless
-        while t in self._type_aliases and t not in seen:
-            seen.add(t)
-            t = self._type_aliases[t]
-        return t
+    def _resolve_type_alias(self, type_name: str, seen=None) -> str:
+        """Expand aliases while preserving pointer and array decorations."""
+        if not isinstance(type_name, str) or not self._type_aliases:
+            return type_name
+        if seen is None:
+            seen = set()
+
+        base_name = type_name
+        suffixes = []
+        while True:
+            match = re.match(r"^(.*?)(\[\d*\]|\*|&)$", base_name)
+            if match is None:
+                break
+            base_name, suffix = match.groups()
+            suffixes.append(suffix)
+
+        target = self._type_aliases.get(base_name)
+        if target is None or base_name in seen:
+            return type_name
+
+        resolved = self._resolve_type_alias(target, seen | {base_name})
+        return resolved + "".join(reversed(suffixes))
 
     def llvm_type(self, t: str):
         # PERFORMANCE: Cache type resolution to avoid repeated string parsing.

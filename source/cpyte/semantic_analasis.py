@@ -139,6 +139,7 @@ from .astparse import (
     Switch,
     Try,
     TypeAlias,
+    _TYPE_NAMES,
     UnaryOp,
     VarDecl,
     Variable,
@@ -159,6 +160,13 @@ from .extension_hooks import (
     HookLoader,
     get_global_hook_dispatcher,
     get_global_hook_registry,
+)
+from .int_types import (
+    INT_TYPES,
+    PTR_WIDTH_TYPES,
+    WIDE_INT_TYPES,
+    int_coercible,
+    int_width,
 )
 from .lexar import Lexer, LexerError, TokenType, register_keywords
 from .package_manifest import (
@@ -539,6 +547,16 @@ def _coerce_assign_ok(src_t, dst_t):
     if dst_t == "str" and (src_t.endswith("*") or src_t == "char"):
         return True
     if src_t == "str" and (dst_t.endswith("*") or dst_t == "char"):
+        return True
+    # Any integer spelling converts to any other integer spelling (C-like
+    # extension/truncation), covering `bit`/`ubit`/`byte`/`ubyte`/`short`/
+    # `ushort`/`uint` alongside the original ABI spellings.
+    if int_coercible(src_t, dst_t):
+        return True
+    # big/ubig accepts any integer spelling and vice versa
+    if (src_t in ("big", "ubig") and dst_t in INT_TYPES) or (
+        dst_t in ("big", "ubig") and src_t in INT_TYPES
+    ):
         return True
     # big/ubig compatibility
     if (src_t, dst_t) in (
@@ -1071,44 +1089,14 @@ class SemanticAnalyzer:
         else:
             self.reporter.warning(message, self._tok(node), note)
 
-    _NUMERIC_TYPES = (
-        "int",
-        "int64",
-        "uint64",
-        "float",
-        "double",
-        "big",
-        "ubig",
-        "char",
-        "size_t",
-        "ssize_t",
-        "ptrdiff_t",
-        "intptr_t",
-        "uintptr_t",
-        "uint8",
-        "uint16",
-        "uint32",
-    )
-    _INT_TYPES = (
-        "int",
-        "int64",
-        "uint64",
-        "char",
-        "size_t",
-        "ssize_t",
-        "ptrdiff_t",
-        "intptr_t",
-        "uintptr_t",
-        "uint8",
-        "uint16",
-        "uint32",
-    )
+    _NUMERIC_TYPES = INT_TYPES + ("float", "double", "big", "ubig")
+    _INT_TYPES = INT_TYPES
     _FLOAT_TYPES = ("float", "double")
-    _WIDE_INT_TYPES = ("int64", "uint64")
+    _WIDE_INT_TYPES = WIDE_INT_TYPES
     # Pointer-sized integers (i64 on every cpyte target). `size_t` is handled
     # separately in _numeric_promote because it dominates int64; the signed
     # members just widen like int64 does.
-    _PTR_WIDTH_TYPES = ("ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t")
+    _PTR_WIDTH_TYPES = PTR_WIDTH_TYPES
     _CONV_BUILTINS = {"str": "str", "int": "int", "float": "float", "double": "float"}
 
     # Binary operator -> overridable method (Python-style dunders). `this` is
@@ -1146,25 +1134,15 @@ class SemanticAnalyzer:
             ):
                 return "double" if "double" in (t1, t2) else "float"
             return None
+        big_ok = self._INT_TYPES + ("big", "ubig")
         if "ubig" in (t1, t2):
             # ubig is unsigned big: it dominates all other integer/big types.
-            if t1 in ("int", "int64", "uint64", "size_t", "big", "ubig") and t2 in (
-                "int",
-                "int64",
-                "uint64",
-                "size_t",
-                "big",
-                "ubig",
-            ):
+            if t1 in big_ok and t2 in big_ok:
                 return "ubig"
             return None
         if "big" in (t1, t2):
-            if t1 in ("int", "int64", "uint64", "big") and t2 in (
-                "int",
-                "int64",
-                "uint64",
-                "big",
-            ):
+            signed_ok = tuple(t for t in self._INT_TYPES if t != "ubig") + ("big",)
+            if t1 in signed_ok and t2 in signed_ok:
                 return "big"
             return None
         if t1 in self._INT_TYPES and t2 in self._INT_TYPES:
@@ -1251,6 +1229,8 @@ class SemanticAnalyzer:
                             node.var_type,
                             node,
                         )
+                        if node.var_type == "dynamic" or getattr(node, "dynamic", False):
+                            sym.dynamic = True
                         self.globals.define(node.name, sym)
                         self._forward_names.add(node.name)
             elif isinstance(node, VarDecl):
@@ -1261,6 +1241,8 @@ class SemanticAnalyzer:
                             node.var_type,
                             node,
                         )
+                        if node.var_type == "dynamic" or getattr(node, "dynamic", False):
+                            sym.dynamic = True
                         self.globals.define(node.name, sym)
                         self._forward_names.add(node.name)
 
@@ -2071,6 +2053,7 @@ class SemanticAnalyzer:
             return operand_t
 
         if isinstance(node, NewExpr):
+            node.type_expr = self._resolve_type_alias(node.type_expr, None, node)
             if node.size is not None:
                 self._infer_type(node.size)
                 # A literal size makes a fixed-size array type `T[N]` (e.g.
@@ -2794,6 +2777,12 @@ class SemanticAnalyzer:
                 if not self.globals.lookup_local(ast_node.name):
                     kind = "class" if isinstance(ast_node, ClassDef) else "struct"
                     self.globals.define(ast_node.name, Symbol(kind, None, ast_node))
+            elif isinstance(ast_node, TypeAlias):
+                if not self.globals.lookup_local(ast_node.name):
+                    self.globals.define(
+                        ast_node.name,
+                        Symbol("type_alias", ast_node.target_type, ast_node),
+                    )
             elif isinstance(ast_node, Import):
                 self._register_imported_types(getattr(ast_node, "sub_ast", None) or [])
 
@@ -3307,6 +3296,13 @@ class SemanticAnalyzer:
                 sub_ast.append(ast_node)
                 if not self.globals.lookup_local(ast_node.name):
                     self.globals.define(ast_node.name, Symbol("class", None, ast_node))
+            elif isinstance(ast_node, TypeAlias):
+                sub_ast.append(ast_node)
+                if not self.globals.lookup_local(ast_node.name):
+                    self.globals.define(
+                        ast_node.name,
+                        Symbol("type_alias", ast_node.target_type, ast_node),
+                    )
             elif isinstance(ast_node, Import):
                 for fname, (ret_type, params, vararg) in ast_node.symbols:
                     if fname not in symbols:
@@ -3378,6 +3374,17 @@ class SemanticAnalyzer:
                     "without it the decorator has no effect",
                 )
 
+        # `type Alias = Base` applies to return types and parameter types too.
+        if node.rettype and node.rettype != "auto":
+            node.rettype = self._resolve_type_alias(node.rettype, None, node)
+        node.params = {
+            pname: (
+                ptype
+                if ptype == "auto"
+                else self._resolve_type_alias(ptype, None, node)
+            )
+            for pname, ptype in node.params.items()
+        }
         sym = Symbol("function", node.rettype or "void", node)
         s.define(node.name, sym)
 
@@ -4200,7 +4207,10 @@ class SemanticAnalyzer:
                         ("float", "char"),
                         ("double", "char"),
                     ]
-                    ok = (val_type, expected) in valid_conversions
+                    ok = (
+                        (val_type, expected) in valid_conversions
+                        or int_coercible(val_type, expected)
+                    )
                     ok = ok or (val_type == "int" and expected.endswith("*"))
                     ok = ok or (
                         val_type == "str"
@@ -4295,7 +4305,9 @@ class SemanticAnalyzer:
             return False
         if val_type == elem_type:
             return True
-        if (val_type, elem_type) in self._ARRAY_APPEND_CONVERSIONS:
+        if int_coercible(val_type, elem_type) or (
+            val_type, elem_type
+        ) in self._ARRAY_APPEND_CONVERSIONS:
             return True
         if val_type == "int" and elem_type.endswith("*"):
             return True
@@ -4864,7 +4876,14 @@ class SemanticAnalyzer:
                     ("ubig", "ubig"),
                     ("ubig", "big"),
                 ]
-                ok = (val_type, existing.type) in valid_conversions
+                ok = (
+                    (val_type, existing.type) in valid_conversions
+                    or int_coercible(val_type, existing.type)
+                    or (
+                        (val_type in ("big", "ubig") and existing.type in INT_TYPES)
+                        or (existing.type in ("big", "ubig") and val_type in INT_TYPES)
+                    )
+                )
                 ok = ok or (val_type == "int" and existing.type.endswith("*"))
                 ok = ok or (
                     val_type == "str"
@@ -4979,7 +4998,7 @@ class SemanticAnalyzer:
                                 field.type_expr == "str"
                                 and (val_type.endswith("*") or val_type == "char")
                             )
-                            ok = ok or (val_type, field.type_expr) in (
+                            ok = ok or int_coercible(val_type, field.type_expr) or (val_type, field.type_expr) in (
                                 ("int", "int64"),
                                 ("int", "uint64"),
                                 ("int", "size_t"),
@@ -5034,6 +5053,13 @@ class SemanticAnalyzer:
         node.var_type = val_type
         if val_type:
             self._check_generic_type(val_type)
+        # An explicit `dynamic T` is a runtime-typed slot from its declaration
+        # onward, even when it has no initializer.  Marking the declaration
+        # here (rather than only in the initializer branch below) lets the
+        # top-level global hoist allocate a module-level DynValue slot before
+        # any function body reads or writes it.
+        if val_type == "dynamic":
+            node.dynamic = True
         s = scope or self.current_scope
         existing = s.lookup_local(node.name)
         if existing and existing.kind not in ("variable", "const"):
@@ -5186,7 +5212,14 @@ class SemanticAnalyzer:
                     ("uint16", "uint16"),
                     ("uint32", "uint32"),
                 ]
-                ok = (init_type, val_type) in valid_conversions
+                ok = (
+                    (init_type, val_type) in valid_conversions
+                    or int_coercible(init_type, val_type)
+                    or (
+                        (init_type in ("big", "ubig") and val_type in INT_TYPES)
+                        or (val_type in ("big", "ubig") and init_type in INT_TYPES)
+                    )
+                )
                 ok = ok or (init_type == "int" and val_type.endswith("*"))
                 ok = ok or (
                     init_type == "str"
@@ -5536,6 +5569,7 @@ class SemanticAnalyzer:
             existing = class_scope.lookup_local(f.name)
             if existing:
                 class_scope.undefine(f.name)
+            f.type_expr = self._resolve_type_alias(f.type_expr, None, f)
             class_scope.define(f.name, Symbol("field", f.type_expr, f))
 
         # Validate property definitions (name clashes, accessor arity) and
@@ -5788,6 +5822,7 @@ class SemanticAnalyzer:
                     note="declare an explicit field type",
                 )
                 field.type_expr = "int"
+            field.type_expr = self._resolve_type_alias(field.type_expr, None, field)
             struct_scope.define(field.name, Symbol("field", field.type_expr, node))
 
     def _visit_enum(self, node: EnumDef, scope: Scope | None = None):
@@ -5867,7 +5902,11 @@ class SemanticAnalyzer:
             return
         if existing:
             self._forward_names.discard(node.name)
-        s.define(node.name, Symbol("type_alias", node.target_type, node))
+        resolved = self._check_type_alias_target(node.target_type, node)
+        if resolved is None:
+            return
+        node.target_type = resolved
+        s.define(node.name, Symbol("type_alias", resolved, node))
 
     def _eval_const_expr(self, node, scope: Scope | None = None):
         """Fold a constant expression to a Python int/float/str.
@@ -6057,13 +6096,70 @@ class SemanticAnalyzer:
             node.resolved_type = resolved
             self._check_generic_type(resolved)
 
-    def _resolve_type_alias(self, type_name):
-        if type_name is None:
-            return None
-        sym = self.current_scope.lookup(type_name)
-        if sym and sym.kind == "type_alias":
-            return self._resolve_type_alias(sym.type)
+    def _resolve_type_alias(self, type_name, _seen=None, _node=None):
+        """Expand `type Alias = Base` recursively, including pointer/array suffixes.
+
+        `type` declarations are purely type-level aliases (not value macros):
+        `_check_type_alias_target` validates that the right-hand side names a
+        real type before the alias is accepted.
+        """
+        if not isinstance(type_name, str) or not type_name:
+            return type_name
+        m = re.match(r"^(.*?)((?:(?:\[\d*\])|\*|&)+)$", type_name)
+        if m is not None:
+            return self._resolve_type_alias(m.group(1), _seen, _node) + m.group(2)
+        seen = set() if _seen is None else _seen
+        if type_name in seen:
+            self.error(
+                f"cyclic type alias involving `{type_name}`",
+                _node,
+                code="E0001",
+            )
+            return type_name
+        scope = getattr(self, "current_scope", None)
+        sym = scope.lookup(type_name) if scope is not None else None
+        if sym is not None and sym.kind == "type_alias":
+            seen.add(type_name)
+            return self._resolve_type_alias(sym.type, seen, _node)
         return type_name
+
+    def _check_type_alias_target(self, target, node):
+        """Reject `type X = <not a type>` (aliases are types, not macros)."""
+        if not isinstance(target, str) or not target:
+            self.error("expected a type after `=` in type alias", node, code="E0001")
+            return None
+        m = re.match(r"^(.*?)((?:(?:\[\d*\])|\*|&)+)$", target)
+        base = m.group(1) if m is not None else target
+        if not base:
+            self.error(f"`{target}` is not a valid type", node, code="E0001")
+            return None
+        if base == "auto" or base in ("dynamic", "decorated"):
+            self.error(
+                f"`{base}` cannot be used as the target of a type alias",
+                node,
+                code="E0001",
+            )
+            return None
+        if "<" in base:
+            base = base[: base.index("<")]
+        if base in _TYPE_NAMES:
+            return self._resolve_type_alias(target, None, node)
+        sym = self.current_scope.lookup(base)
+        if sym is not None and sym.kind in (
+            "struct",
+            "class",
+            "enum",
+            "type_alias",
+            "type_param",
+        ):
+            return self._resolve_type_alias(target, None, node)
+        self.error(
+            f"`{base}` is not a type; `type {getattr(node, 'name', 'X')} = ...` "
+            f"accepts type names only (not values or expressions)",
+            node,
+            code="E0001",
+        )
+        return None
 
 
 def analyze(

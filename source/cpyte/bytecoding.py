@@ -15,6 +15,7 @@ from .extension_hooks import (
     get_global_hook_dispatcher,
     get_global_hook_registry,
 )
+from .int_types import INT_TYPE_INFO, INT_TYPES, UNSIGNED_TYPES, is_unsigned_int
 from .lexar import TokenType
 from .optimizations import (
     _FIB_SMALL_TABLE,
@@ -89,7 +90,7 @@ _I64_EXTEND_TYPES = ("int64", "uint64", "ssize_t", "ptrdiff_t", "intptr_t")
 # urem / lshr). Using the signed opcode silently miscompiles values >= 2**63
 # (`uint64 x = 2**64-1; x / 3` gave 0) and also costs the signed-division
 # INT_MIN/-1 fixup in codegen.
-_UNSIGNED_TYPES = ("uint8", "uint16", "uint32", "uint64", "size_t", "uintptr_t")
+_UNSIGNED_TYPES = UNSIGNED_TYPES
 _i1 = ir.IntType(1)
 _double = ir.DoubleType()
 _void = ir.VoidType()
@@ -319,6 +320,30 @@ class LLVM:
             self.struct_fields[name] = fields
             self._struct_nodes[name] = node
 
+    def _resolve_type_alias(self, t: str) -> str:
+        """Expand `type Alias = Base` declarations (including array/pointer suffixes)."""
+        if not isinstance(t, str) or not self._type_aliases:
+            return t
+        m = re.match(r"^(.*?)(\[\d*\]|\*|&)+$", t)
+        if m:
+            # Suffixes can themselves contain aliases; resolve base then re-attach.
+            base = t
+            suffixes = []
+            while True:
+                mm = re.match(r"^(.*?)(\[\d*\]|\*|&)$", base)
+                if mm is None:
+                    break
+                base, suf = mm.group(1), mm.group(2)
+                suffixes.append(suf)
+            suffixes.reverse()
+            return self._resolve_type_alias(base) + "".join(suffixes)
+        seen = set()
+        #Actually t not in seen is useless
+        while t in self._type_aliases and t not in seen:
+            seen.add(t)
+            t = self._type_aliases[t]
+        return t
+
     def llvm_type(self, t: str):
         # PERFORMANCE: Cache type resolution to avoid repeated string parsing.
         # The key includes the current module because the same bare type name
@@ -327,24 +352,11 @@ class LLVM:
         if ckey in self._llvm_type_cache:
             return self._llvm_type_cache[ckey]
 
+        t = self._resolve_type_alias(t)
         t = _bc_array_norm(t)
-        if t == "int":
-            result = ir.IntType(32)
-        elif t == "int64" or t == "uint64":
-            result = ir.IntType(64)
-        elif t in ("size_t", "ssize_t", "ptrdiff_t", "intptr_t", "uintptr_t"):
-            # Pointer-sized integers: i64 on every 64-bit cpyte target
-            # (macOS/Linux arm64 & x86-64 LP64). `size_t` is unsigned, the rest
-            # signed, but LLVM only sees the width. Keeping them i64 (not the
-            # i32 fallthrough) lets `(size_t)ptr`/`(ptr)(size_t)` round-trips
-            # preserve the full address instead of truncating to 32 bits.
-            result = ir.IntType(64)
-        elif t in ("uint8", "char"):
-            result = ir.IntType(8)
-        elif t == "uint16":
-            result = ir.IntType(16)
-        elif t in ("uint32", "unsigned"):
-            result = ir.IntType(32)
+        info = INT_TYPE_INFO.get(t)
+        if info is not None:
+            result = ir.IntType(info[0])
         elif t == "bool":
             result = ir.IntType(1)
         elif t in ("float", "double"):
@@ -544,23 +556,13 @@ class LLVM:
         rt = getattr(right_node, "inferred_type", None)
 
         def info(t):
-            if t is None:
+            ti = INT_TYPE_INFO.get(t or "")
+            if ti is None:
                 return None
-            if t in ("uint8", "uint16"):
+            width, signed = ti
+            if width < 32:
                 return (32, False)  # integer promotion to int
-            if t in ("int", "uint32"):
-                return (32, t == "uint32")
-            if t in (
-                "int64",
-                "uint64",
-                "size_t",
-                "ssize_t",
-                "ptrdiff_t",
-                "intptr_t",
-                "uintptr_t",
-            ):
-                return (64, t in ("uint64", "size_t", "uintptr_t"))
-            return None
+            return (width, not signed)
 
         li, ri = info(lt), info(rt)
         if li is None or ri is None:
@@ -845,13 +847,13 @@ class LLVM:
 
     def _promote_to_big(self, val, src_t=None):
         if isinstance(val.type, ir.IntType) and val.type.width < 64:
-            if src_t in ("uint64", "size_t", "ubig", "uint32", "uint16", "uint8"):
+            if is_unsigned_int(src_t) or src_t == "ubig":
                 val = self.builder.zext(val, _i64)
             else:
                 val = self.builder.sext(val, _i64)
 
         if isinstance(val.type, ir.IntType):
-            if src_t in ("uint64", "size_t", "ubig"):
+            if src_t in ("uint64", "ulong", "uintptr_t", "size_t", "ubig"):
                 fn = self.functions["bigint_from_uint64"]
             else:
                 fn = self.functions["bigint_from_int"]
@@ -929,6 +931,9 @@ class LLVM:
         self.builder: Any = None
         self.functions = {}
         self.global_vars = {}
+        # `type NewName = BaseType` aliases registered by emit_program; resolved
+        # in llvm_type so any alias reaching codegen lowers to its base type.
+        self._type_aliases: dict[str, str] = {}
         # Constant Variable store here.
         self.const_vars = {}
         # Top-level constants are evaluated in a private init function BEFORE
@@ -1748,7 +1753,9 @@ class LLVM:
         def _collect_nodes(nodes):
             for node in nodes:
                 ntype = type(node)
-                if ntype.__name__ in ("ProtocolDef", "InterfaceDef"):
+                if isinstance(node, TypeAlias):
+                    self._type_aliases[node.name] = node.target_type
+                elif ntype.__name__ in ("ProtocolDef", "InterfaceDef"):
                     self._protocol_nodes[node.name] = node
                     if node.name not in self._protocol_ids:
                         self._protocol_ids[node.name] = len(self._protocol_ids)
@@ -1852,6 +1859,31 @@ class LLVM:
         # `main`) where `emit_vardecl` stores into the global instead of
         # allocating a function-local slot.
         _global_names: set[str] = set()
+        # A top-level `dynamic` variable needs a module-level DynValue slot:
+        # unlike ordinary globals it is a (kind, bits) pair, and every function
+        # must read/write the same slot.  Allocating it here (before function
+        # bodies) makes `_dyn_local_ptr`/`_dyn_existing_ptr` resolve it just
+        # like a dynamic local, without a per-function alloca.
+        for node in toplevel:
+            if not isinstance(node, VarDecl):
+                continue
+            if not (
+                getattr(node, "dynamic", False)
+                or _bc_array_norm(node.var_type) == "dynamic"
+            ):
+                continue
+            if node.name in self.global_vars or node.name in _global_names:
+                continue
+            gv = ir.GlobalVariable(
+                self.module, _DynValue, name=f"__global_dyn_{node.name}"
+            )
+            gv.initializer = ir.Constant(
+                _DynValue,
+                (ir.Constant(_i32, _DYN_NONE), ir.Constant(_i64, 0)),
+            )
+            self.global_vars[node.name] = gv
+            self._global_var_types[node.name] = "dynamic"
+            _global_names.add(node.name)
         for node in toplevel:
             if not isinstance(node, VarDecl):
                 continue
@@ -2055,11 +2087,7 @@ class LLVM:
                     or self._global_var_types.get(node.name)
                     or ut
                 )
-            if ut in ("uint64", "size_t", "uintptr_t"):
-                return self.builder.call(
-                    self.functions["str_of_uint64"], [self._extend_to_i64(val, True)]
-                )
-            if ut in ("uint32", "uint16", "uint8"):
+            if is_unsigned_int(ut):
                 return self.builder.call(
                     self.functions["str_of_uint64"], [self._extend_to_i64(val, True)]
                 )
@@ -2154,14 +2182,12 @@ class LLVM:
             return
         if kind == "dynamic":
             name = target.name
-            if (
-                name in self.locals
-                and getattr(self.locals[name].type, "pointee", None) == _DynValue
-            ):
+            slot = self._dyn_existing_ptr(name)
+            if slot is not None:
                 zero = ir.Constant(_DynValue, ir.Undefined)
                 zero = self.builder.insert_value(zero, ir.Constant(_i32, _DYN_NONE), 0)
                 zero = self.builder.insert_value(zero, ir.Constant(_i64, 0), 1)
-                self.builder.store(zero, self.locals[name])
+                self.builder.store(zero, slot)
             else:
                 assign_fn = self.functions.get("assign")
                 if assign_fn is not None:
@@ -3061,7 +3087,8 @@ class LLVM:
 
     def _type_abi_info(self, ty):
         if isinstance(ty, ir.IntType):
-            w = ty.width // 8
+            # 1-bit integers (`bit`, `ubit`, `bool`) occupy one byte in memory.
+            w = max(1, (ty.width + 7) // 8)
             return (w, w)
         if isinstance(ty, ir.DoubleType):
             return (8, 8)
@@ -4263,6 +4290,20 @@ class LLVM:
                     value = self.builder.insert_value(value, bits, 1)
                 self.builder.ret(value)
                 return
+            if value.type == _DynValue and ret_ty != _DynValue and not self.no_userspace:
+                # A concrete-return function may `return <dynamic value>`; the
+                # dynamic value is a (kind, bits) pair and must be unboxed with
+                # the runtime coercion helper before the LLVM `ret`.  This is
+                # especially visible for hoisted dynamic globals, which are
+                # always DynValue slots.
+                want_ty = self._func_rettype or "int"
+                k = self.builder.extract_value(value, 0)
+                b = self.builder.extract_value(value, 1)
+                fn = self.functions.get("dyn_as_v")
+                bits = self.builder.call(
+                    fn, [k, b, ir.Constant(_i32, self._dyn_kind_for(want_ty))]
+                )
+                value = self._unbox_dyn(bits, want_ty)
             if value.type != ret_ty:
                 if isinstance(value.type, ir.IntType) and isinstance(
                     ret_ty, ir.IntType
@@ -4479,22 +4520,7 @@ class LLVM:
     # analysis already recognises `ptr + int`, `int + ptr`, `ptr - int` and
     # `ptr - ptr`; this helper supplies the codegen side: scale integer offsets
     # by `sizeof(*ptr)` and report pointer differences in elements.
-    _PTR_ARITH_INT_TYPES = frozenset(
-        (
-            "int",
-            "int64",
-            "uint64",
-            "char",
-            "size_t",
-            "ssize_t",
-            "ptrdiff_t",
-            "intptr_t",
-            "uintptr_t",
-            "uint8",
-            "uint16",
-            "uint32",
-        )
-    )
+    _PTR_ARITH_INT_TYPES = frozenset(INT_TYPES)
 
     def _declared_type_of(self, node):
         t = getattr(node, "inferred_type", None)
@@ -4729,10 +4755,25 @@ class LLVM:
             return True
         return bool(isinstance(node, Variable) and getattr(node, "dynamic", False))
 
-    def _dyn_local_ptr(self, name):
-        """Return (creating if needed) the {i32,i64} slot that backs a dynamic local."""
+    def _dyn_existing_ptr(self, name):
+        """Return an already-materialized DynValue slot for *name*, if any.
+
+        Explicit dynamic locals live in an alloca; hoisted top-level dynamic
+        variables live in a module global.  Callers that must not create a
+        fresh local (notably ``del`` and dynamic loads) use this helper.
+        """
         ptr = self.locals.get(name)
         if ptr is not None and getattr(ptr.type, "pointee", None) == _DynValue:
+            return ptr
+        gv = self.global_vars.get(name)
+        if gv is not None and getattr(gv.type, "pointee", None) == _DynValue:
+            return gv
+        return None
+
+    def _dyn_local_ptr(self, name):
+        """Return (creating if needed) the {i32,i64} slot that backs a dynamic local."""
+        ptr = self._dyn_existing_ptr(name)
+        if ptr is not None:
             return ptr
         ptr = self._alloca(_DynValue, name=f"dyn.{name}")
         self.locals[name] = ptr
@@ -4780,9 +4821,20 @@ class LLVM:
         ty = getattr(node, "inferred_type", None) or "int"
         if ty == "dynamic":
             return self._dyn_struct(node)
-        ptr = self.locals.get(name)
-        if ptr is not None and getattr(ptr.type, "pointee", None) == _DynValue:
-            return self._unbox_dyn_to(node, ty)
+        # A promoted/global dynamic symbol may still carry the pre-promotion
+        # inferred type on an earlier read site.  If a real DynValue slot is
+        # available, unbox from it rather than falling back to the legacy
+        # by-name dynamic table (which has no entry for hoisted globals).
+        ptr = self._dyn_existing_ptr(name)
+        if ptr is not None:
+            slot = self.builder.load(ptr, f"dyn.{name}")
+            k = self.builder.extract_value(slot, 0)
+            b = self.builder.extract_value(slot, 1)
+            fn = self.functions.get("dyn_as_v")
+            bits = self.builder.call(
+                fn, [k, b, ir.Constant(_i32, self._dyn_kind_for(ty))]
+            )
+            return self._unbox_dyn(bits, ty)
         kind = self._dyn_kind_for(ty)
         fn = self.functions.get("dyn_as")
         bits = self.builder.call(fn, [self._dyn_name(name), ir.Constant(_i32, kind)])
@@ -6617,6 +6669,35 @@ class LLVM:
                 cv = _const_int_value(node.value)
                 self._set_const_prop(name, cv)
                 return None
+            gv = self.global_vars.get(name)
+            if gv is not None and (
+                self._global_var_types.get(name) == "str"
+                or getattr(node.target, "inferred_type", None) == "str"
+            ):
+                if (
+                    isinstance(node.value, BinOp)
+                    and node.value.op == TokenType.PLUS
+                    and isinstance(node.value.left, Variable)
+                    and node.value.left.name == name
+                ):
+                    s_val = self.builder.load(gv)
+                    right_node = node.value.right
+                    right_const_len = self._get_const_strlen(right_node)
+                    right_val = (
+                        self._string_const(right_node.value)
+                        if isinstance(right_node, String)
+                        else self.emit(right_node)
+                    )
+                    if right_val.type != _i8ptr:
+                        right_val = self.builder.bitcast(right_val, _i8ptr)
+                    if right_const_len is not None:
+                        right_len_val = ir.Constant(_i64, right_const_len)
+                    else:
+                        right_len_val = self.builder.call(self._get_strlen_fn(), [right_val])
+                    grow_fn = self._get_str_grow_fn()
+                    new_str = self.builder.call(grow_fn, [s_val, right_val, right_len_val])
+                    self.builder.store(new_str, gv)
+                    return None
             if self._emit_global_store(name, node.value):
                 return None
             value = self.emit(node.value)
@@ -6679,6 +6760,32 @@ class LLVM:
                 self.builder.store(value, ptr)
                 self._set_const_prop(name, _const_int_value(node.value))
                 return None
+            gv = self.global_vars.get(name)
+            if gv is not None and self._global_var_types.get(name) == "str":
+                if (
+                    isinstance(node.value, BinOp)
+                    and node.value.op == TokenType.PLUS
+                    and isinstance(node.value.left, Variable)
+                    and node.value.left.name == name
+                ):
+                    s_val = self.builder.load(gv)
+                    right_node = node.value.right
+                    right_const_len = self._get_const_strlen(right_node)
+                    right_val = (
+                        self._string_const(right_node.value)
+                        if isinstance(right_node, String)
+                        else self.emit(right_node)
+                    )
+                    if right_val.type != _i8ptr:
+                        right_val = self.builder.bitcast(right_val, _i8ptr)
+                    if right_const_len is not None:
+                        right_len_val = ir.Constant(_i64, right_const_len)
+                    else:
+                        right_len_val = self.builder.call(self._get_strlen_fn(), [right_val])
+                    grow_fn = self._get_str_grow_fn()
+                    new_str = self.builder.call(grow_fn, [s_val, right_val, right_len_val])
+                    self.builder.store(new_str, gv)
+                    return None
             if self._emit_global_store(name, node.value):
                 return None
             value = self.emit(node.value)
@@ -7789,60 +7896,45 @@ class LLVM:
             and value.type.pointee.width == 8
         ):  # type: ignore[attr-defined]
             return self.builder.call(self.functions["print_str"], [value])
-        # Handle 64-bit integers
-        if isinstance(value.type, ir.IntType) and value.type.width == 64:
-            unsigned_64 = ("uint64", "size_t", "uintptr_t")
-
-            def is_uint64_type(t):
-                return t in unsigned_64
-
-            is_uint64 = False
-            if isinstance(expr, Variable):
-                var_type = self.local_types.get(expr.name)
-                if is_uint64_type(var_type):
-                    is_uint64 = True
-            elif hasattr(expr, "inferred_type") and is_uint64_type(
-                expr.inferred_type
-            ):
-                is_uint64 = True
-            elif isinstance(expr, BinOp):
-                left_type = None
-                right_type = None
-                if isinstance(expr.left, Variable):
-                    left_type = self.local_types.get(expr.left.name)
-                elif hasattr(expr.left, "inferred_type"):
-                    left_type = expr.left.inferred_type
-                if isinstance(expr.right, Variable):
-                    right_type = self.local_types.get(expr.right.name)
-                elif hasattr(expr.right, "inferred_type"):
-                    right_type = expr.right.inferred_type
-                if is_uint64_type(left_type) or is_uint64_type(right_type):
-                    is_uint64 = True
-            if is_uint64:
-                return self.builder.call(self.functions["print_uint64"], [value])
-            return self.builder.call(self.functions["print_int64"], [value])
-        # Handle bool (i1) by zero-extending to i32
-        if isinstance(value.type, ir.IntType) and value.type.width == 1:
-            value = self.builder.zext(value, _i32)
-            return self.builder.call(self.functions["print_int"], [value])
-        # Handle small int types (i8, i16, i32) by extending to i32 for print_int
-        if isinstance(value.type, ir.IntType) and value.type.width < 32:
-            value = self.builder.zext(value, _i32)
+        ut = getattr(expr, "inferred_type", None)
+        if isinstance(expr, Variable):
+            ut = self.local_types.get(expr.name) or self._global_var_types.get(
+                expr.name
+            ) or ut
+        # Handle integer widths according to their cpy type's signedness.
+        if isinstance(value.type, ir.IntType):
+            if value.type.width == 64:
+                is_uint64 = is_unsigned_int(ut)
+                if isinstance(expr, BinOp):
+                    for operand in (expr.left, expr.right):
+                        ot = getattr(operand, "inferred_type", None)
+                        if isinstance(operand, Variable):
+                            ot = self.local_types.get(operand.name) or ot
+                        if is_unsigned_int(ot):
+                            is_uint64 = True
+                if is_uint64:
+                    return self.builder.call(self.functions["print_uint64"], [value])
+                return self.builder.call(self.functions["print_int64"], [value])
+            if value.type.width < 32:
+                # `bool` and unsigned narrow words zero-extend; signed `bit`/
+                # `byte`/`short`/`char` sign-extend so negative values print right.
+                if is_unsigned_int(ut) or ut == "bool":
+                    value = self.builder.zext(value, _i32)
+                else:
+                    value = self.builder.sext(value, _i32)
+                return self.builder.call(self.functions["print_int"], [value])
+            if value.type.width == 32:
+                # Unsigned 32-bit words print as unsigned (0xFFFFFFFF -> 4294967295).
+                if is_unsigned_int(ut):
+                    widened = self.builder.zext(value, _i64)
+                    return self.builder.call(self.functions["print_uint64"], [widened])
+                return self.builder.call(self.functions["print_int"], [value])
             return self.builder.call(self.functions["print_int"], [value])
         # Handle non-string pointers: convert to int64 and print as hex
         if isinstance(value.type, ir.PointerType):
             value = self.builder.ptrtoint(value, _i64)
             return self.builder.call(self.functions["print_hex"], [value])
-        # Handle i32 — unsigned words print as unsigned (a uint32 holding
-        # 0xFFFFFFFF must print 4294967295, not -1).
-        if isinstance(value.type, ir.IntType) and value.type.width == 32:
-            ut = getattr(expr, "inferred_type", None)
-            if isinstance(expr, Variable):
-                ut = self.local_types.get(expr.name) or ut
-            if ut in ("uint32", "uint8", "uint16"):
-                widened = self.builder.zext(value, _i64)
-                return self.builder.call(self.functions["print_uint64"], [widened])
-            return self.builder.call(self.functions["print_int"], [value])
+        # Handle i32 — call print_int directly
         # Handle i32 — call print_int directly
         if isinstance(value.type, ir.IntType):
             return self.builder.call(self.functions["print_int"], [value])

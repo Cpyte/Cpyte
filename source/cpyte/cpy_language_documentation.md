@@ -106,20 +106,46 @@ The parser recognizes these built-in names:
 
 | Type | Notes |
 |---|---|
-| `int`, `int64`, `uint64` | Integer types; the fixed-width types are useful at native interfaces. |
+| Integer spellings | See [Integer widths and signedness](#integer-widths-and-signedness). |
 | `float`, `double` | Distinct floating-point types; `float` is not an alias for `double`. |
 | `bool` | Boolean type; literals are `true`/`false` (also `True`/`False`). |
 | `str`, `string` | String type names. |
-| `char` | Character/C interoperation type. |
 | `void` | No-value return type; use `void*` for a pointer to void. |
 | `big`, `ubig` | Signed and unsigned arbitrary-precision integer runtime types. |
 | `dynamic` | Dynamically represented value; available only where the selected compilation mode supports the userspace runtime. |
-| `size_t`, `ssize_t`, `ptrdiff_t`, `intptr_t`, `uintptr_t` | Platform/C-oriented integer type names. |
-| `signed`, `unsigned`, `short`, `long` | Accepted type spellings for C-oriented declarations; exact layout follows compiler mapping and target. |
 
 User-defined struct, class, protocol, enum, and alias names can also be used as
 types. A spelling being accepted by the parser does not guarantee that each
 target backend supports every operation on that type.
+
+#### Integer widths and signedness
+
+These are fixed-width integer spellings in Cpyte; names such as `short`, `int`,
+and `long` do not change width based on the target platform. Spellings in a
+cell have the same width and signedness, but remain distinct type names for
+declarations and diagnostics; integer conversions follow the rules described
+under [Conversions](#conversions).
+
+| Width | Signed spellings | Unsigned spellings |
+|---|---|---|
+| 1 bit | `bit` | `ubit` |
+| 8 bits | `byte`, `char`, `int8` | `ubyte`, `uint8` |
+| 16 bits | `short`, `small`, `int16` | `ushort`, `usmall`, `uint16` |
+| 32 bits | `int`, `signed`, `medium`, `int32` | `uint`, `unsigned`, `umedium`, `uint32` |
+| 64 bits | `int64`, `long`, `large`, `ssize_t`, `ptrdiff_t`, `intptr_t` | `uint64`, `ulong`, `ularge`, `size_t`, `uintptr_t` |
+
+`bit` and `ubit` are integer types, not synonyms for `bool`. `char` is a
+signed 8-bit integer in Cpyte; do not assume the target C compiler's plain
+`char` signedness. The short names (`byte`, `short`, `long`, and their
+unsigned counterparts) are convenient, but prefer `int8`/`uint8`,
+`int16`/`uint16`, `int32`/`uint32`, or `int64`/`uint64` when communicating
+the exact width is important.
+
+`small`/`usmall`, `medium`/`umedium`, and `large`/`ularge` are descriptive
+aliases: they mean 16-bit, 32-bit, and 64-bit integers respectively. They are
+aliases, not separate runtime representations. For maximum clarity at APIs,
+binary formats, or interoperation boundaries, use the corresponding
+`int16`/`uint16`, `int32`/`uint32`, or `int64`/`uint64` spelling.
 
 ### Type forms
 

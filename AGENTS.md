@@ -1,16 +1,54 @@
 # Notes
 
+## Dec 27 2026: v4.8.4 integer spellings and type aliases
+
+- Added fixed-width descriptive integer aliases `small`/`usmall` (16-bit),
+  `medium`/`umedium` (32-bit), and `large`/`ularge` (64-bit). They share the
+  existing LLVM lowering and semantic signedness rules with `int16`/`uint16`,
+  `int32`/`uint32`, and `int64`/`uint64`.
+- Completed type coverage in the shared integer table and LSP completion/type
+  hover lists. Updated the language reference to recommend explicit-width
+  spellings for APIs and interoperation boundaries.
+- Added aliases and variables for every descriptive spelling to
+  `test/test_type_aliases.cpy` and focused compiler regressions.
+- Patch release: `v4.8.4`; release artifacts and verification follow the
+  existing build/tag/remote/PyPI procedure.
+
+## Dec 18 2026 (post-v4.8.3 working tree): top-level `dynamic` globals
+
+- Top-level `dynamic` declarations are now hoisted to a module-level
+  `{i32,i64}` DynValue slot (initialized to `DYN_NONE`) before any function
+  body is emitted. `_dyn_existing_ptr()` resolves both local dynamic allocas
+  and hoisted global slots, so `_dyn_struct`/`_emit_dyn_store`, dynamic
+  `del`, `has()`, truthiness and operators all share one slot across
+  functions. Semantic predeclares explicit `dynamic` globals with
+  `sym.dynamic = True`, and `_visit_vardecl` stamps the declaration itself so
+  a bare `dynamic G` without an initializer uses the global slot too.
+- Concrete-return functions may now `return <dynamic value>`: `emit_return`
+  unboxes DynValue through `dyn_as_v`/`_unbox_dyn` instead of emitting a raw
+  struct against an `i32` return type. This also fixed the same latent bug
+  for dynamic locals.
+- `dynamic[]` globals were already hoisted as `_DynValue*` module globals;
+  `test/test_global_dynamic.cpy` now covers both forms (function defined
+  before the declaration, cross-function writes, `A[0] = ...`, string/int
+  values, and `has`/`del`).
+- Regression: `test/test_global_dynamic.cpy` added to the CI corpus
+  (43/43). `PYTHONPATH=source python3 test/test_compiler_regressions.py` and
+  `PYTHONPATH=source python3 ci_test.py` both pass; JIT and AOT outputs match.
+  Not released yet — version remains `4.8.3` in this working tree.
+
 ## Dec 15 2026: v4.8.3 patch release (global vars + LLVM 23 FP token compat)
 
 - Patch release **v4.8.3**. Fixes top-level non-const globals so they are
   visible to function bodies (semantic predeclare + LLVM module globals) and
-  adds a regression (`test/test_global_var.cpy`, CI corpus + regression test).
+  adds regressions (`test/test_global_var.cpy`, `test/test_global_str_concat.cpy`, CI corpus).
 - Also includes verified compatibility fixes: rewrite clang/LLVM 23 special FP
   tokens (`+qnan`/`-qnan`/`+snan`/`-snan`/`+inf`/`-inf`) in textual IR before
   `llvmlite` parsing; accept `move` as a struct field name; make
   `floats_runtime.c` NaN construction union-based.
 - Version single-sourced in `source/cpyte/__init__.py` (`4.8.3`).
-- Verified: `python3 test/test_compiler_regressions.py` and `ci_test.py` (41/41).
+- Verified: `python3 test/test_compiler_regressions.py` and `ci_test.py` (42/42).
+- Known limitations in the **released v4.8.3**: top-level **`dynamic` / `dynamic[]`** globals were not hoisted by the new path (left in toplevel for `main`), so “visible to every function” was not guaranteed for them; only the `str` self-append fast path (`S = S + ...`) was added for globals (other special assignment optimizations may still differ). The dynamic-global limitation is fixed in the Dec 18 working-tree note above; the other assignment-optimization gaps remain.
 
 ## Dec 6 2026: v4.8.2 patch release (AOT compile-time cache)
 

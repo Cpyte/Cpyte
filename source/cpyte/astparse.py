@@ -1,6 +1,7 @@
 import re
 from typing import Any
 
+from .int_types import INT_TYPE_INFO
 from .lexar import Lexer, Token, TokenType, _unescape_run
 
 # `T[N]` (fixed-size array type, e.g. `int[5]`, `dynamic[1]`) vs `T[]`
@@ -2908,33 +2909,18 @@ def parse_suite(tokens: list[Token], pos: int):
     return body, pos
 
 
-_TYPE_NAMES = {
-    "int",
-    "uint8",
-    "uint16",
-    "uint32",
-    "int64",
-    "uint64",
+_TYPE_NAMES = set(INT_TYPE_INFO) | {
     "float",
     "double",
     "bool",
     "str",
-    "char",
     "void",
     "auto",
     "string",
-    "unsigned",
-    "long",
-    "short",
-    "signed",
     "big",
     "ubig",
-    "size_t",
-    "ssize_t",
-    "ptrdiff_t",
-    "intptr_t",
-    "uintptr_t",
     "dynamic",
+    "decorated",
 }
 
 

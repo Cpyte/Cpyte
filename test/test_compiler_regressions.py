@@ -19,6 +19,8 @@ sys.path.insert(0, os.path.join(ROOT, "source"))
 
 from cpyte import CpyteCompileError, emit_program, parse_and_analyze  # noqa: E402
 from cpyte import compiling, sef  # noqa: E402
+from cpyte.astparse import parse_file  # noqa: E402
+from cpyte.lexar import Lexer  # noqa: E402
 from cpyte.extension_hooks import (  # noqa: E402
     CompilerContext,
     HookDispatcher,
@@ -1264,6 +1266,70 @@ def test_top_level_globals_are_module_globals():
     assert 'store i32 %"v.1", i32* @"__global_G"' in ir
 
 
+def test_type_aliases_and_small_integer_types_compile():
+    ir = compile_program(
+        "type MyInt = int\n"
+        "type MyInt2 = MyInt\n"
+        "type IntPtr = MyInt*\n"
+        "type Small = small\n"
+        "type USmall = usmall\n"
+        "type Medium = medium\n"
+        "type UMedium = umedium\n"
+        "type Large = large\n"
+        "type ULarge = ularge\n"
+        "def add(a: MyInt2, b: MyInt) -> MyInt:\n"
+        "    return a + b\n"
+        "MyInt g = 3\n"
+        "IntPtr p = &g\n"
+        "bit b = 1\n"
+        "ubit ub = 1\n"
+        "byte by = -5\n"
+        "ubyte uby = 250\n"
+        "short sh = -300\n"
+        "ushort ush = 65000\n"
+        "small sm = -300\n"
+        "usmall usm = 65000\n"
+        "medium med = -50000\n"
+        "umedium umed = 4000000000\n"
+        "uint ui = 4000000000\n"
+        "int8 i8 = -120\n"
+        "int16 i16 = -1000\n"
+        "int32 i32 = -50000\n"
+        "long lo = 9000000000\n"
+        "ulong ulo = 18000000000000000000\n"
+        "large lar = 9000000000\n"
+        "ularge ular = 18000000000000000000\n"
+        "def main() -> MyInt:\n"
+        "    return add(g, 2)\n"
+    )
+    assert 'define i32 @"add"' in ir
+    assert 'define i32 @"main"' in ir
+    for decl in (
+        'global i1',
+        'global i8',
+        'global i16',
+        'global i32',
+        'global i64',
+    ):
+        assert decl in ir
+    assert "call void @\"print_int\"" not in ir  # no prints in this program
+
+
+def test_type_alias_rejects_non_type_targets():
+    from cpyte.semantic_analasis import SemanticAnalyzer
+
+    for src, expected in (
+        ("int x = 5\ntype Bad = x\n", "is not a type"),
+        ("type A = B\ntype B = A\nA x = 3\n", "cyclic type alias"),
+        ("type Bad = auto\n", "`auto` cannot be used"),
+    ):
+        analyzer = SemanticAnalyzer(src)
+        ok = analyzer.analyze(parse_file(Lexer(src).get_tokens())[0])
+        assert not ok
+        msgs = [d.message for d in analyzer.reporter.diagnostics]
+        assert any(expected in m for m in msgs), (src, msgs)
+
+
 if __name__ == "__main__":
     test_extensions_disabled_api()
     test_runtime_hook_legacy_signature_is_supported_with_notice()
@@ -1299,4 +1365,6 @@ if __name__ == "__main__":
     test_linker_object_cache_reuses_and_invalidates()
     test_binary_operators_associate_left_except_power()
     test_top_level_globals_are_module_globals()
+    test_type_aliases_and_small_integer_types_compile()
+    test_type_alias_rejects_non_type_targets()
     print("Compiler regression tests passed.")

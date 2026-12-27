@@ -777,9 +777,7 @@ class LLVM:
 
         self.builder.position_at_end(normal_bb)
         return (
-            self.builder.urem(left, right)
-            if is_rem
-            else self.builder.udiv(left, right)
+            self.builder.urem(left, right) if is_rem else self.builder.udiv(left, right)
         )
 
     def _emit_floor_div(self, left, right, unsigned=False):
@@ -2074,10 +2072,7 @@ class LLVM:
             as_double = self.builder.fpext(val, ir.DoubleType())
             return self.builder.call(self.functions["str_of_double"], [as_double])
         if isinstance(ty, ir.IntType):
-            if (
-                ty.width == 8
-                and getattr(node, "inferred_type", None) == "char"
-            ):
+            if ty.width == 8 and getattr(node, "inferred_type", None) == "char":
                 return self._char_to_str(val)
             ut = getattr(node, "inferred_type", None)
             if isinstance(node, Variable):
@@ -3064,9 +3059,7 @@ class LLVM:
         # Reading the exported flag inline keeps an idle pointer store to a load
         # and a not-taken branch instead of a call into the runtime.
         marking = self.builder.load(self._get_gc_marking_gv())
-        active = self.builder.icmp_signed(
-            "!=", marking, ir.Constant(_i32, 0)
-        )
+        active = self.builder.icmp_signed("!=", marking, ir.Constant(_i32, 0))
         slow_bb = self.builder.append_basic_block("gc.wb.slow")
         cont_bb = self.builder.append_basic_block("gc.wb.cont")
         self.builder.cbranch(active, slow_bb, cont_bb)
@@ -4289,7 +4282,11 @@ class LLVM:
                     value = self.builder.insert_value(value, bits, 1)
                 self.builder.ret(value)
                 return
-            if value.type == _DynValue and ret_ty != _DynValue and not self.no_userspace:
+            if (
+                value.type == _DynValue
+                and ret_ty != _DynValue
+                and not self.no_userspace
+            ):
                 # A concrete-return function may `return <dynamic value>`; the
                 # dynamic value is a (kind, bits) pair and must be unboxed with
                 # the runtime coercion helper before the LLVM `ret`.  This is
@@ -6608,7 +6605,10 @@ class LLVM:
             ptr = self.locals.get(name)
             if ptr is not None:
                 if (
-                    (self.local_types.get(name) == "str" or getattr(node.target, "inferred_type", None) == "str")
+                    (
+                        self.local_types.get(name) == "str"
+                        or getattr(node.target, "inferred_type", None) == "str"
+                    )
                     and isinstance(node.value, BinOp)
                     and node.value.op == TokenType.PLUS
                     and isinstance(node.value.left, Variable)
@@ -6627,9 +6627,13 @@ class LLVM:
                     if right_const_len is not None:
                         right_len_val = ir.Constant(_i64, right_const_len)
                     else:
-                        right_len_val = self.builder.call(self._get_strlen_fn(), [right_val])
+                        right_len_val = self.builder.call(
+                            self._get_strlen_fn(), [right_val]
+                        )
                     grow_fn = self._get_str_grow_fn()
-                    new_str = self.builder.call(grow_fn, [s_val, right_val, right_len_val])
+                    new_str = self.builder.call(
+                        grow_fn, [s_val, right_val, right_len_val]
+                    )
                     self.builder.store(new_str, ptr)
                     return None
                 if self._is_dynamic_expr(node.value):
@@ -6692,9 +6696,13 @@ class LLVM:
                     if right_const_len is not None:
                         right_len_val = ir.Constant(_i64, right_const_len)
                     else:
-                        right_len_val = self.builder.call(self._get_strlen_fn(), [right_val])
+                        right_len_val = self.builder.call(
+                            self._get_strlen_fn(), [right_val]
+                        )
                     grow_fn = self._get_str_grow_fn()
-                    new_str = self.builder.call(grow_fn, [s_val, right_val, right_len_val])
+                    new_str = self.builder.call(
+                        grow_fn, [s_val, right_val, right_len_val]
+                    )
                     self.builder.store(new_str, gv)
                     return None
             if self._emit_global_store(name, node.value):
@@ -6780,9 +6788,13 @@ class LLVM:
                     if right_const_len is not None:
                         right_len_val = ir.Constant(_i64, right_const_len)
                     else:
-                        right_len_val = self.builder.call(self._get_strlen_fn(), [right_val])
+                        right_len_val = self.builder.call(
+                            self._get_strlen_fn(), [right_val]
+                        )
                     grow_fn = self._get_str_grow_fn()
-                    new_str = self.builder.call(grow_fn, [s_val, right_val, right_len_val])
+                    new_str = self.builder.call(
+                        grow_fn, [s_val, right_val, right_len_val]
+                    )
                     self.builder.store(new_str, gv)
                     return None
             if self._emit_global_store(name, node.value):
@@ -7897,9 +7909,11 @@ class LLVM:
             return self.builder.call(self.functions["print_str"], [value])
         ut = getattr(expr, "inferred_type", None)
         if isinstance(expr, Variable):
-            ut = self.local_types.get(expr.name) or self._global_var_types.get(
-                expr.name
-            ) or ut
+            ut = (
+                self.local_types.get(expr.name)
+                or self._global_var_types.get(expr.name)
+                or ut
+            )
         # Handle integer widths according to their cpy type's signedness.
         if isinstance(value.type, ir.IntType):
             if value.type.width == 64:

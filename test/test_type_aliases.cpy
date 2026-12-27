@@ -1,16 +1,28 @@
 # Type aliases (`type Name = Base`, types only) and fixed-width integer spellings
 type MyInt = int
+
 type MyInt2 = MyInt
+
 type MyStr = str
+
 type IntPtr = MyInt*
+
 type IntPtrPtr = IntPtr*
+
 type Triple = MyInt[3]
+
 type Byte = ubyte
+
 type Small = small
+
 type USmall = usmall
+
 type Medium = medium
+
 type UMedium = umedium
+
 type Large = large
+
 type ULarge = ularge
 
 struct Box:
@@ -26,12 +38,10 @@ IntPtr gp = &g
 IntPtrPtr gpp = &gp
 MyStr greeting = "aliases ok"
 Triple arr = new MyInt[3]
-arr[0] = (MyInt)7
-
+arr[0] = (MyInt)(7)
 Box box
-box.tag = (Byte)250
-box.value = (MyInt2)g2
-
+box.tag = (Byte)(250)
+box.value = (MyInt2)(g2)
 bit b = 1
 ubit ub = 1
 byte by = -5
@@ -55,7 +65,6 @@ Medium alias_med = -60000
 UMedium alias_umed = 3000000000
 Large alias_lar = 8000000000
 ULarge alias_ular = 16000000000000000000
-
 print(g2)
 print(*gp)
 print(**gpp)

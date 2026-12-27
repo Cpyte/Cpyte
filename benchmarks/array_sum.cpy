@@ -1,5 +1,5 @@
 #nogc
-public main() -> int:
+public def main() -> int:
     int n = 1000000
     int64[] values = new int64[n]
     int i = 0

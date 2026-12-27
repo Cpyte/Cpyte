@@ -1,6 +1,5 @@
 #nogc
-
-public main() -> int:
+public def main() -> int:
     double value = 0.25
     int i = 0
     while i < 2000000:

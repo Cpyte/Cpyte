@@ -191,6 +191,7 @@ def run_test(source, label=""):
 # Del / has / get_attr generators
 # -----------------------------------------------------------------------
 
+
 class DelHasState:
     """Tracks del/has/get_attr state on top of FuzzerState."""
 
@@ -226,7 +227,9 @@ def gen_del_stmt(state: DelHasState, indent: int) -> str | None:
     return f"{pad}del {name}"
 
 
-def gen_has_expr(state: DelHasState, target_type: str | None = None, depth: int = 0) -> tuple[str, str]:
+def gen_has_expr(
+    state: DelHasState, target_type: str | None = None, depth: int = 0
+) -> tuple[str, str]:
     rng = state.fs.rng
     choice = rng.random()
     if choice < 0.4:
@@ -245,9 +248,7 @@ def gen_has_expr(state: DelHasState, target_type: str | None = None, depth: int 
     if choice < 0.85:
         if state.fs.structs:
             struct_vars = [
-                (n, t)
-                for n, t in state.fs.scope.all_vars()
-                if t in state.fs.structs
+                (n, t) for n, t in state.fs.scope.all_vars() if t in state.fs.structs
             ]
             if struct_vars:
                 name, ty = rng.choice(struct_vars)
@@ -258,9 +259,7 @@ def gen_has_expr(state: DelHasState, target_type: str | None = None, depth: int 
     str_vars = [(n, t) for n, t in state.fs.scope.all_vars() if t == "str"]
     if str_vars and state.fs.structs:
         struct_vars = [
-            (n, t)
-            for n, t in state.fs.scope.all_vars()
-            if t in state.fs.structs
+            (n, t) for n, t in state.fs.scope.all_vars() if t in state.fs.structs
         ]
         if struct_vars:
             sname, sty = rng.choice(struct_vars)
@@ -269,14 +268,14 @@ def gen_has_expr(state: DelHasState, target_type: str | None = None, depth: int 
     return f"has({state.fs.fresh()})", "bool"
 
 
-def gen_getattr_expr(state: DelHasState, target_type: str | None = None, depth: int = 0) -> tuple[str, str]:
+def gen_getattr_expr(
+    state: DelHasState, target_type: str | None = None, depth: int = 0
+) -> tuple[str, str]:
     rng = state.fs.rng
     if not state.fs.structs:
         return gen_literal(state.fs, target_type)
     struct_vars = [
-        (n, t)
-        for n, t in state.fs.scope.all_vars()
-        if t in state.fs.structs
+        (n, t) for n, t in state.fs.scope.all_vars() if t in state.fs.structs
     ]
     if not struct_vars:
         return gen_literal(state.fs, target_type)
@@ -303,9 +302,7 @@ def gen_getattr_expr(state: DelHasState, target_type: str | None = None, depth: 
     return gen_literal(state.fs, target_type)
 
 
-def gen_body_with_del_has(
-    state: DelHasState, depth: int, indent: int
-) -> list[str]:
+def gen_body_with_del_has(state: DelHasState, depth: int, indent: int) -> list[str]:
     rng = state.fs.rng
     if depth > 6:
         return []
@@ -393,7 +390,9 @@ def gen_if_with_del_has(state: DelHasState, indent: int, depth: int) -> str:
     result = f"{pad}if {cond}:\n" + "\n".join(body)
     if rng.random() < 0.3:
         state.fs.scope = Scope(old_scope)
-        else_body = gen_body_with_del_has(state, depth + 1, indent + 1) or [f"{pad}    print(0)"]
+        else_body = gen_body_with_del_has(state, depth + 1, indent + 1) or [
+            f"{pad}    print(0)"
+        ]
         state.fs.scope = old_scope
         result += f"\n{pad}else:\n" + "\n".join(else_body)
     return result
@@ -430,7 +429,9 @@ def gen_cond_with_has(state: DelHasState, depth: int = 0) -> tuple[str, str]:
     rng = state.fs.rng
     if depth > 4:
         return gen_has_expr(state, None, depth)
-    kind = rng.choices(["value", "compare", "has", "logical"], weights=[25, 30, 30, 15])[0]
+    kind = rng.choices(
+        ["value", "compare", "has", "logical"], weights=[25, 30, 30, 15]
+    )[0]
     if kind == "compare":
         return gen_compare(state.fs, depth)
     if kind == "has":
@@ -525,7 +526,9 @@ def main():
         print("\ninterrupted", flush=True)
         return
     elapsed = time.time() - t0
-    total = dict([("test", 0), ("pass", 0), ("reject", 0), ("crash", 0), ("bug", 0), ("ub", 0)])
+    total = dict(
+        [("test", 0), ("pass", 0), ("reject", 0), ("crash", 0), ("bug", 0), ("ub", 0)]
+    )
     for r in results:
         for k in total:
             total[k] += r[k]

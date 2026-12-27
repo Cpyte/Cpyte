@@ -3,7 +3,7 @@ struct Box:
     int h
     int d
 
-public box_volume(a: int, w: int, h: int, d: int) -> int:
+public def box_volume(a: int, w: int, h: int, d: int) -> int:
     Box b
     b.w = w
     b.h = h

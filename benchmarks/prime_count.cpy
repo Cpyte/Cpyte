@@ -1,6 +1,5 @@
 #nogc
-
-public is_prime(n: int) -> int:
+public def is_prime(n: int) -> int:
     if n < 2:
         return 0
     if n == 2 or n == 3:
@@ -14,7 +13,7 @@ public is_prime(n: int) -> int:
         i = i + 6
     return 1
 
-public main() -> int:
+public def main() -> int:
     int count = 0
     int n = 2
     while n < 1000000:

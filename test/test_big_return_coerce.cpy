@@ -1,10 +1,10 @@
-def f(n int64) -> big:
+def f(n: int64) -> big:
     return n
 
-def g(n uint64) -> big:
+def g(n: uint64) -> big:
     return n
 
-def fib(n int64) -> big:
+def fib(n: int64) -> big:
     if n <= 2:
         return n
     return fib(n - 1) + fib(n - 2)

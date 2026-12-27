@@ -1,4 +1,4 @@
-def timer(n int) -> decorated:
+def timer(n: int) -> decorated:
     code()
     result = result + n
 

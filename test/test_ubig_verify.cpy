@@ -25,10 +25,10 @@ def main() -> int:
     print(b2)
     print("\n")
     # casts (ubig)/(big) promote, never inttoptr
-    ubig u6 = (ubig)100000000000000000000
+    ubig u6 = (ubig)(100000000000000000000)
     print(u6)
     print("\n")
-    big b3 = (big)u6
+    big b3 = (big)(u6)
     print(b3)
     print("\n")
     # exponent and floor division

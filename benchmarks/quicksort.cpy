@@ -1,5 +1,4 @@
 #nogc
-
 def quicksort(arr: int[], left: int, right: int):
     int i = left
     int j = right
@@ -20,7 +19,7 @@ def quicksort(arr: int[], left: int, right: int):
     if i < right:
         quicksort(arr, i, right)
 
-public main() -> int:
+public def main() -> int:
     int n = 100000
     int[] arr = new int[n]
     int i = 0

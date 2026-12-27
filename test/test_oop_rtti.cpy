@@ -28,13 +28,12 @@ sealed class Point3(Point):
         this.z = z
 
 public def main() -> int:
-    Animal* a = (Animal*)new Dog(4)
+    Animal* a = (Animal*)(new Dog(4))
     Dog* d = new Dog(4)
     Rott* r = new Rott(4)
-    Animal* ra = (Animal*)new Rott(4)
+    Animal* ra = (Animal*)(new Rott(4))
     Point* p = new Point(1, 2)
     Point3* p3 = new Point3(1, 2, 3)
-
     # virtual: static type decides some, runtime id decides others
     print(isinstance(a, Animal))
     print(isinstance(a, Dog))
@@ -47,12 +46,10 @@ public def main() -> int:
     print(isinstance(ra, Dog))
     print(isinstance(ra, Rott))
     print(isinstance(ra, Animal))
-
     # sealed: monomorphic, declared-type semantics
     print(isinstance(p, Point))
     print(isinstance(p3, Point3))
     print(isinstance(p3, Point))
-
     if isinstance(ra, Rott):
         print(1)
     else:

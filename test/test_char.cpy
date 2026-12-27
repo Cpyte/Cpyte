@@ -1,5 +1,4 @@
 # Char literals, char arithmetic and C-style ternary expressions.
-
 def to_upper(c: char) -> char:
     if c >= 'a' and c <= 'z':
         return c - 32
@@ -16,36 +15,32 @@ def count_vowels(s: str) -> int:
     return n
 
 def sign(x: int) -> int:
-    return x > 0 ? 1 : x < 0 ? -1 : 0
+    return 1 if x > 0 else -1 if x < 0 else 0
 
-public main() -> int:
+public def main() -> int:
     char a = 'A'
     print(int(a))
     print(int('z'))
     print(int('\n'))
     print(int('\0'))
-    print(int('\x41'))
-
+    print(int('A'))
     char b = a + 1
     print(int(b))
     print(b == 'B')
     print(int(to_upper('m')))
-
     print(count_vowels("the quick brown fox"))
     str s = "abc"
     print(s[2] == 'c')
     char* p = "xyz"
     print(p[0] == 'x')
-
     print(sign(5))
     print(sign(-5))
     print(sign(0))
     int x = 7
-    print(x > 3 ? 10 : 20)
-    print(x > 9 ? 1 : 2)
-    char d = x > 3 ? 'y' : 'n'
+    print(10 if x > 3 else 20)
+    print(1 if x > 9 else 2)
+    char d = 'y' if x > 3 else 'n'
     print(d == 'y')
-
     char e = 'a'
     str t = e + "bc"
     print(t)

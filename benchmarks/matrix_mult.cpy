@@ -1,11 +1,9 @@
 #nogc
-
-public main() -> int:
+public def main() -> int:
     int n = 200
     double[] a = new double[n * n]
     double[] b = new double[n * n]
     double[] c = new double[n * n]
-
     int i = 0
     while i < n:
         int j = 0
@@ -15,7 +13,6 @@ public main() -> int:
             c[i * n + j] = 0.0
             j = j + 1
         i = i + 1
-
     i = 0
     while i < n:
         int k = 0
@@ -26,6 +23,5 @@ public main() -> int:
                 j = j + 1
             k = k + 1
         i = i + 1
-
     print(c[0])
     return 0

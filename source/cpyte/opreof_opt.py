@@ -121,9 +121,13 @@ def fold_int_consts_with_opreof(
 
     try:
         if opname == "shl":
-            expr = OOp(opname, (OLit(int(left), opty), OLit(int(right), opreof.int32)), opty)
+            expr = OOp(
+                opname, (OLit(int(left), opty), OLit(int(right), opreof.int32)), opty
+            )
         elif opname in ("shru", "shrs"):
-            expr = OOp(opname, (OLit(int(left), opty), OLit(int(right), opreof.int32)), opty)
+            expr = OOp(
+                opname, (OLit(int(left), opty), OLit(int(right), opreof.int32)), opty
+            )
         else:
             expr = OOp(opname, (OLit(int(left), opty), OLit(int(right), opty)), opty)
     except Exception:

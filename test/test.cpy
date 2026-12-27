@@ -1,1 +1,1 @@
-import @std/collections
+import std.collections

@@ -32,38 +32,32 @@ public def main() -> int:
     Point* a = new Point(3, 4)
     Point* b = new Point(3, 4)
     Point* c = new Point(5, 6)
-
     print(a.x)
     print(a.y)
     print(a.area())
     print(str(a))
     print(str(new Point(5, 6)))
-
     print(a == b)
     print(a == c)
     b.x = 7
     print(a == b)
     b.x = 3
     print(a == b)
-
     Point3* d = new Point3(1, 2, 3)
     print(d.x)
     print(d.z)
     print(d == new Point3(1, 2, 3))
     print(d == new Point3(1, 2, 4))
-
     Holder* h = new Holder(a)
     print(h.get())
     print(h.p == a)
-
     Tag* t = new Tag(9)
     print(t.id)
     print(t == new Tag(9))
     print(t == new Tag(8))
     print(str(t))
-
-    Critter* ca = (Critter*)new Cat(10, 2)
-    Critter* cb = (Critter*)new Cat(10, 2)
+    Critter* ca = (Critter*)(new Cat(10, 2))
+    Critter* cb = (Critter*)(new Cat(10, 2))
     print(ca.hp)
     print(ca == cb)
     print(ca.level == 2)

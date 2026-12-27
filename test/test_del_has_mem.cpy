@@ -6,7 +6,7 @@ public def main() -> int:
     # has(ptr) — non-null check
     int* p = 0
     print(has(p))
-    p = (int*)malloc(16)
+    p = (int*)(malloc(16))
     print(has(p))
     # del on a heap pointer -> free()
     del p

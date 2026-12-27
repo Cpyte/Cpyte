@@ -580,11 +580,7 @@ class _LineLexer:
                 # A single-quoted literal holding exactly one byte is a char
                 # constant (`'a'`, `'\n'`, `'\x41'`); anything longer stays a
                 # string so `'hello'` keeps working as before.
-                if (
-                    ch == "'"
-                    and len(tok.value) == 1
-                    and ord(tok.value) < 256
-                ):
+                if ch == "'" and len(tok.value) == 1 and ord(tok.value) < 256:
                     tokens.append(
                         Token(
                             TokenType.CHAR,
@@ -854,9 +850,8 @@ class Lexer:
             while j < len(norm_lines):
                 ls = norm_lines[j].lstrip(" \t")
                 if ls.strip():
-                    if (
-                        len(norm_lines[j]) - len(ls) <= indent
-                        and (";" in ls or "{" in ls)
+                    if len(norm_lines[j]) - len(ls) <= indent and (
+                        ";" in ls or "{" in ls
                     ):
                         raise LexerError(
                             f"the body of a `{hdr}:` block must be indented "

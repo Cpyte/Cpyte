@@ -1,6 +1,5 @@
 # del in nested scopes + has() in a while condition
-
-public main() -> int:
+public def main() -> int:
     int used = 0
     int i = 0
     while i < 2:
@@ -10,12 +9,10 @@ public main() -> int:
         del t
         i = i + 1
     print(used)
-
     if has(missing_var):
         print(1)
     else:
         print(0)
-
     # del outside then redefined in nested block
     int q = 5
     del q

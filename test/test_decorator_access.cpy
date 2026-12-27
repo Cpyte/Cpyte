@@ -1,4 +1,4 @@
-def guard(pad int) -> decorated:
+def guard(pad: int) -> decorated:
     if pad >= 0:
         code()
         int a0 = args[0]
@@ -9,7 +9,7 @@ def guard(pad int) -> decorated:
         skip = true
 
 @guard(5)
-def add(a int, b int) -> int:
+def add(a: int, b: int) -> int:
     return a * 10 + b
 
 @guard(-1)

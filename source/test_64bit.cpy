@@ -1,5 +1,4 @@
 # Test 64-bit integer support
-
 def test_int64():
     int64 a = 9223372036854775807
     int64 b = -9223372036854775808

@@ -1124,12 +1124,12 @@ def _find_openssl_paths():
     get_global_hook_dispatcher().collect_build_configuration(ctx)
     inc = None
     libdir = None
-    for pth in (ctx.include_paths or []):
+    for pth in ctx.include_paths or []:
         if pth and os.path.isdir(pth):
             if os.path.isfile(os.path.join(pth, "openssl", "evp.h")):
                 inc = pth
                 break
-    for pth in (ctx.library_paths or []):
+    for pth in ctx.library_paths or []:
         if pth and os.path.isdir(pth):
             libdir = pth
             break
@@ -1140,20 +1140,32 @@ def _find_openssl_paths():
         if os.path.isdir(cand):
             return inc, cand
     inc = os.environ.get("CPYTE_OPENSSL_INCLUDE")
-    libdir = os.environ.get("CPYTE_OPENSSL_LIBDIR") or os.environ.get("CPYTE_OPENSSL_LIB")
+    libdir = os.environ.get("CPYTE_OPENSSL_LIBDIR") or os.environ.get(
+        "CPYTE_OPENSSL_LIB"
+    )
     if inc and libdir:
         return inc, libdir
     if inc:
         cand = os.path.join(os.path.dirname(inc), "lib")
         return inc, cand if os.path.isdir(cand) else None
     try:
-        r = subprocess.run(["pkg-config", "--cflags", "openssl"], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(
+            ["pkg-config", "--cflags", "openssl"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
         if r.returncode == 0:
             for f in (r.stdout or "").strip().split():
                 if f.startswith("-I"):
                     inc = f[2:]
                     break
-        r2 = subprocess.run(["pkg-config", "--libs-only-L", "openssl"], capture_output=True, text=True, timeout=5)
+        r2 = subprocess.run(
+            ["pkg-config", "--libs-only-L", "openssl"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
         if r2.returncode == 0:
             for f in (r2.stdout or "").strip().split():
                 if f.startswith("-L"):
@@ -1166,22 +1178,36 @@ def _find_openssl_paths():
     if shutil.which("brew"):
         try:
             for name in ("openssl@3", "openssl"):
-                r = subprocess.run(["brew", "--prefix", name], capture_output=True, text=True, timeout=5)
+                r = subprocess.run(
+                    ["brew", "--prefix", name],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
                 if r.returncode == 0:
                     prefix = r.stdout.strip()
                     inc = os.path.join(prefix, "include")
                     lib = os.path.join(prefix, "lib")
-                    if os.path.isdir(inc) and os.path.isfile(os.path.join(inc, "openssl", "evp.h")):
+                    if os.path.isdir(inc) and os.path.isfile(
+                        os.path.join(inc, "openssl", "evp.h")
+                    ):
                         return inc, lib
         except Exception:
             pass
-    for prefix in ["/opt/homebrew/opt/openssl@3", "/usr/local/opt/openssl@3", "/opt/homebrew/opt/openssl", "/usr/local/opt/openssl"]:
+    for prefix in [
+        "/opt/homebrew/opt/openssl@3",
+        "/usr/local/opt/openssl@3",
+        "/opt/homebrew/opt/openssl",
+        "/usr/local/opt/openssl",
+    ]:
         inc = os.path.join(prefix, "include")
         lib = os.path.join(prefix, "lib")
         if os.path.isdir(inc) and os.path.isfile(os.path.join(inc, "openssl", "evp.h")):
             return inc, lib
     if os.path.isfile(os.path.join("/usr/include", "openssl", "evp.h")):
-        libdir = "/usr/lib" if os.path.isdir("/usr/lib") else "/usr/lib/x86_64-linux-gnu"
+        libdir = (
+            "/usr/lib" if os.path.isdir("/usr/lib") else "/usr/lib/x86_64-linux-gnu"
+        )
         if os.path.isdir(libdir):
             return "/usr/include", libdir
     for inc in ["/usr/include", "/usr/local/include"]:
@@ -1419,9 +1445,7 @@ def _cached_c_ir(
                     _binding.initialize_native_target()
                     _binding.initialize_native_asmprinter()
                     opt_mod = _binding.parse_assembly(_remove_probe_stack_ir(ir_text))
-                    opt_mod = optimize(
-                        opt_mod, jit_opt_level, opt_size=jit_opt_size
-                    )
+                    opt_mod = optimize(opt_mod, jit_opt_level, opt_size=jit_opt_size)
                     opt_text = str(opt_mod)
                 if opt_text.lstrip().startswith(";"):
                     tmp_path = cache_path + ".tmp"

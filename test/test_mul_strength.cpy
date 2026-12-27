@@ -1,7 +1,7 @@
 int g = 0
 
 def main() -> int:
-    int x = (int)(size_t)&g
+    int x = (int)((size_t)(&g))
     int bad = 0
     if x * 4294967295 != 0 - x:
         bad = 1

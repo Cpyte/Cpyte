@@ -1,4 +1,4 @@
-public main() -> int:
+public def main() -> int:
     int val = 42
     int* ptr = &val
     print(*ptr)

@@ -1,6 +1,5 @@
 #nogc
-
-public fib(n: int) -> int:
+public def fib(n: int) -> int:
     int a = 0
     int b = 1
     while n > 0:
@@ -10,7 +9,7 @@ public fib(n: int) -> int:
         n = n - 1
     return a
 
-public main() -> int:
+public def main() -> int:
     int64 total = 0
     int n = 0
     while n < 10000:

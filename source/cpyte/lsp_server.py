@@ -1108,7 +1108,11 @@ def _package_member_completions(chain, prefix, ls, uri, parsed):
         if module.startswith("@"):
             module = module[1:]
         if base and module.startswith(base + "."):
-            add(module[len(base) + 1 :].split(".")[0], "imported module", lsp.CompletionItemKind.Module)
+            add(
+                module[len(base) + 1 :].split(".")[0],
+                "imported module",
+                lsp.CompletionItemKind.Module,
+            )
         elif not base and module:
             add(module.split(".")[0], "imported module", lsp.CompletionItemKind.Module)
 
@@ -1120,7 +1124,11 @@ def _package_member_completions(chain, prefix, ls, uri, parsed):
         for package, version_dir in iter_cpm_version_dirs(root):
             module = package.replace("/", ".")
             if base and module.startswith(base + "."):
-                add(module[len(base) + 1 :].split(".")[0], "CPM package", lsp.CompletionItemKind.Module)
+                add(
+                    module[len(base) + 1 :].split(".")[0],
+                    "CPM package",
+                    lsp.CompletionItemKind.Module,
+                )
             elif not base and module:
                 add(module.split(".")[0], "CPM package", lsp.CompletionItemKind.Module)
             elif base and module == base and os.path.isdir(version_dir):
@@ -1150,14 +1158,18 @@ def _member_items_for_symbol(analyzer, sym, prefix):
     base_type = base_type.strip("@")
 
     is_enum = getattr(sym, "kind", None) == "enum"
-    tsym = analyzer.globals.lookup(base_type) if analyzer is not None and base_type else None
+    tsym = (
+        analyzer.globals.lookup(base_type)
+        if analyzer is not None and base_type
+        else None
+    )
     if tsym is not None and tsym.kind == "enum":
         is_enum = True
         node = getattr(tsym, "node", None) or node
 
     if is_enum and base_type:
         enum_prefix = f"{base_type}."
-        for name, member in (analyzer.globals.symbols.items() if analyzer else []):
+        for name, member in analyzer.globals.symbols.items() if analyzer else []:
             if not name.startswith(enum_prefix):
                 continue
             label = name[len(enum_prefix) :]
@@ -1408,11 +1420,27 @@ def _import_module_completions(partial, line, start, end, ls, uri, parsed):
                 for entry in entries:
                     if entry.endswith(".cpy"):
                         stem = entry[:-4]
-                        add(f"{dotted}.{stem}", "CPM submodule", lsp.CompletionItemKind.File)
-                        add(f"{canonical}/{stem}", "CPM submodule", lsp.CompletionItemKind.File)
+                        add(
+                            f"{dotted}.{stem}",
+                            "CPM submodule",
+                            lsp.CompletionItemKind.File,
+                        )
+                        add(
+                            f"{canonical}/{stem}",
+                            "CPM submodule",
+                            lsp.CompletionItemKind.File,
+                        )
                     elif os.path.isdir(os.path.join(version_dir, entry)):
-                        add(f"{dotted}.{entry}", "CPM submodule", lsp.CompletionItemKind.Module)
-                        add(f"{canonical}/{entry}", "CPM submodule", lsp.CompletionItemKind.Module)
+                        add(
+                            f"{dotted}.{entry}",
+                            "CPM submodule",
+                            lsp.CompletionItemKind.Module,
+                        )
+                        add(
+                            f"{canonical}/{entry}",
+                            "CPM submodule",
+                            lsp.CompletionItemKind.Module,
+                        )
 
     for imp in _iter_import_nodes(parsed):
         module = getattr(imp, "module", None)
@@ -1421,7 +1449,11 @@ def _import_module_completions(partial, line, start, end, ls, uri, parsed):
             add(plain, "imported module", lsp.CompletionItemKind.Module)
             if "/" in plain:
                 add(f"@{plain}", "imported module", lsp.CompletionItemKind.Module)
-            add(plain.replace("/", "."), "imported module", lsp.CompletionItemKind.Module)
+            add(
+                plain.replace("/", "."),
+                "imported module",
+                lsp.CompletionItemKind.Module,
+            )
 
     if file_dir and os.path.isdir(file_dir):
         for entry in sorted(os.listdir(file_dir)):
@@ -1707,10 +1739,15 @@ def completions(ls: CpyLanguageServer, params: lsp.CompletionParams):
             ranked[name] = (rank, item)
 
     def finish(label="items"):
-        items = [item for _rank, item in sorted(ranked.values(), key=lambda p: (p[0], p[1].label))]
+        items = [
+            item
+            for _rank, item in sorted(ranked.values(), key=lambda p: (p[0], p[1].label))
+        ]
         elapsed = time.time() - t0
         name = os.path.basename(_uri_to_path(uri)) if uri else "?"
-        logger.info(f"[completion] {name}: {len(items)} {label} in {elapsed * 1000:.0f}ms")
+        logger.info(
+            f"[completion] {name}: {len(items)} {label} in {elapsed * 1000:.0f}ms"
+        )
         return lsp.CompletionList(is_incomplete=False, items=items)
 
     try:
@@ -1789,7 +1826,9 @@ def completions(ls: CpyLanguageServer, params: lsp.CompletionParams):
             if isinstance(node, StructDef):
                 type_names[node.name] = "struct"
             elif isinstance(node, ClassDef):
-                type_names[node.name] = f"class{(' extends ' + node.base) if node.base else ''}"
+                type_names[node.name] = (
+                    f"class{(' extends ' + node.base) if node.base else ''}"
+                )
             elif isinstance(node, EnumDef):
                 type_names[node.name] = "enum"
             elif isinstance(node, FuncDef) and getattr(node, "generic_params", None):
@@ -1906,9 +1945,7 @@ def completions(ls: CpyLanguageServer, params: lsp.CompletionParams):
                     kind = lsp.CompletionItemKind.Variable
                     detail = sym.type or sym.kind
                     rank, sort = 30, "3-global"
-                item = _completion_item(
-                    name, kind, detail=detail, sort=sort
-                )
+                item = _completion_item(name, kind, detail=detail, sort=sort)
                 if rank == 35:
                     item.insert_text = _call_snippet(name, params)
                     item.insert_text_format = lsp.InsertTextFormat.Snippet

@@ -1,4 +1,4 @@
-public main() -> int:
+public def main() -> int:
     str s = "hello"
     print(s)
     str s2 = s + " world"

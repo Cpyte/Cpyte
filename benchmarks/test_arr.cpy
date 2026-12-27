@@ -1,4 +1,4 @@
-public main() -> int:
+public def main() -> int:
     int[] arr = new int[5]
     arr[0] = 10
     arr[1] = 20

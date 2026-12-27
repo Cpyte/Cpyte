@@ -1,6 +1,5 @@
 #nogc
-
-public main() -> int:
+public def main() -> int:
     int64 total = 0
     int i = 0
     while i < 2000000:

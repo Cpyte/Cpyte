@@ -2,9 +2,9 @@
 sealed class Meter:
     int _v
     property value:
-        get:
+        def get() -> auto:
             return this._v
-        set:
+        def set() -> auto:
             this._v = value
     def tick() -> int:
         this._v = this._v + 1
@@ -42,12 +42,12 @@ class Pup(Dog):
 sealed class Value:
     int _x
     property x:
-        get:
+        def get() -> auto:
             return this._x
-        set:
+        def set() -> auto:
             this._x = value
     property doubled:
-        get:
+        def get() -> auto:
             return this._x * 2
     def bump() -> int:
         this._x = this._x + 3
@@ -61,22 +61,18 @@ public def main() -> int:
     print(m.value)
     m.tick()
     print(m.value)
-
     Dog* d = new Dog(7, 9)
     print(d.speak())
     print(d.loud())
     print(d.base_speak())
-
     Pup* p = new Pup(3, 4)
     print(p.speak())
     print(p.base_speak())
     print(p.loud())
     print(p.base_base())
-
-    Animal* av = (Animal*)new Dog(5, 6)
+    Animal* av = (Animal*)(new Dog(5, 6))
     print(av.speak())
     print(av.loud())
-
     Value* v = new Value()
     v.x = 100
     print(v.x)

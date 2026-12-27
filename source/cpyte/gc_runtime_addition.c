@@ -18,7 +18,8 @@ typedef struct {
 
 bool cpyte_stack_init(StackAllocator *a, size_t capacity) {
     a->memory = malloc(capacity);
-    if (!a->memory) return false;
+    if (!a->memory)
+        return false;
 
     a->capacity = capacity;
     a->offset = 0;
@@ -36,12 +37,10 @@ void *cpyte_stack_alloc(StackAllocator *a, size_t size) {
 
     size_t data_pos = header_pos + sizeof(StackHeader) + padding;
 
-    if (data_pos > a->capacity ||
-        size > a->capacity - data_pos)
+    if (data_pos > a->capacity || size > a->capacity - data_pos)
         return NULL;
 
-    StackHeader *header =
-        (StackHeader *)(a->memory + data_pos - sizeof(StackHeader));
+    StackHeader *header = (StackHeader *)(a->memory + data_pos - sizeof(StackHeader));
 
     header->previous_offset = a->offset;
     header->allocation_offset = data_pos;
@@ -52,17 +51,16 @@ void *cpyte_stack_alloc(StackAllocator *a, size_t size) {
 }
 
 bool cpyte_stack_free(StackAllocator *a, void *ptr) {
-    if (!ptr || !a->memory) return false;
+    if (!ptr || !a->memory)
+        return false;
 
     uintptr_t base = (uintptr_t)a->memory;
     uintptr_t address = (uintptr_t)ptr;
 
-    if (address < base + sizeof(StackHeader) ||
-        address >= base + a->offset)
+    if (address < base + sizeof(StackHeader) || address >= base + a->offset)
         return false;
 
-    StackHeader *header =
-        (StackHeader *)(address - sizeof(StackHeader));
+    StackHeader *header = (StackHeader *)(address - sizeof(StackHeader));
 
     if (header->allocation_offset != address - base)
         return false;
@@ -71,9 +69,7 @@ bool cpyte_stack_free(StackAllocator *a, void *ptr) {
     return true;
 }
 
-void cpyte_stack_reset(StackAllocator *a) {
-    a->offset = 0;
-}
+void cpyte_stack_reset(StackAllocator *a) { a->offset = 0; }
 
 void cpyte_stack_destroy(StackAllocator *a) {
     free(a->memory);
@@ -90,6 +86,4 @@ typedef struct ArenaPage {
     unsigned char data[];
 } ArenaPage;
 
-void* cpyte_arena_alloc(size_t size) {
-    size_t needp = size / PAGE_SIZE + (size % PAGE_SIZE != 0);
-}
+void *cpyte_arena_alloc(size_t size) { size_t needp = size / PAGE_SIZE + (size % PAGE_SIZE != 0); }

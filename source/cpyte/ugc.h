@@ -19,28 +19,21 @@ typedef struct ugc_header_s ugc_header_t;
  * @brief Callback function type.
  * @see ugc_init
  */
-typedef void(*ugc_visit_fn_t)(ugc_t* gc, ugc_header_t* obj);
+typedef void (*ugc_visit_fn_t)(ugc_t *gc, ugc_header_t *obj);
 
-enum ugc_state_e
-{
-	UGC_IDLE,
-	UGC_MARK,
-	UGC_SWEEP
-};
+enum ugc_state_e { UGC_IDLE, UGC_MARK, UGC_SWEEP };
 
-enum ugc_barrier_direction_e
-{
-	UGC_BARRIER_FORWARD,
-	UGC_BARRIER_BACKWARD,
+enum ugc_barrier_direction_e {
+    UGC_BARRIER_FORWARD,
+    UGC_BARRIER_BACKWARD,
 };
 
 /// Header for a managed object. All fields MUST NOT be accessed.
-struct ugc_header_s
-{
-	ugc_header_t* next;
-	ugc_header_t* prev;
+struct ugc_header_s {
+    ugc_header_t *next;
+    ugc_header_t *prev;
 #if !UGC_USE_TAGGED_POINTER
-	unsigned color: 2;
+    unsigned color : 2;
 #endif
 };
 
@@ -49,18 +42,17 @@ struct ugc_header_s
  *
  * All fields MUST NOT be accessed unless stated otherwise.
  */
-struct ugc_s
-{
-	ugc_header_t set1, set2;
-	ugc_header_t *from, *to, *iterator;
-	ugc_visit_fn_t scan_fn, release_fn;
+struct ugc_s {
+    ugc_header_t set1, set2;
+    ugc_header_t *from, *to, *iterator;
+    ugc_visit_fn_t scan_fn, release_fn;
 
-	/// Arbitrary userdata, not used by the library.
-	void* userdata;
+    /// Arbitrary userdata, not used by the library.
+    void *userdata;
 
-	/// Current state of the garbage collection. Read-only.
-	unsigned char state;
-	unsigned char white;
+    /// Current state of the garbage collection. Read-only.
+    unsigned char state;
+    unsigned char white;
 };
 
 /**
@@ -77,20 +69,17 @@ struct ugc_s
  * The release callback will be invoked whenever the GC has determined that
  * an object has become garbage.
  */
-UGC_DECL void
-ugc_init(ugc_t* gc, ugc_visit_fn_t scan_fn, ugc_visit_fn_t release_fn);
+UGC_DECL void ugc_init(ugc_t *gc, ugc_visit_fn_t scan_fn, ugc_visit_fn_t release_fn);
 
 /**
  * @brief Release all allocated objects.
  *
  * This is faster than clearing the root and forcing a full collection.
  */
-UGC_DECL void
-ugc_release_all(ugc_t* gc);
+UGC_DECL void ugc_release_all(ugc_t *gc);
 
 /// Register a new object to be managed by the GC.
-UGC_DECL void
-ugc_register(ugc_t* gc, ugc_header_t* obj);
+UGC_DECL void ugc_register(ugc_t *gc, ugc_header_t *obj);
 
 /**
  * @brief Execute a write barrier.
@@ -103,13 +92,8 @@ ugc_register(ugc_t* gc, ugc_header_t* obj);
  *
  * @remarks Both objects MUST NOT be NULL.
  */
-UGC_DECL void
-ugc_write_barrier(
-	ugc_t* gc,
-	enum ugc_barrier_direction_e direction,
-	ugc_header_t* parent,
-	ugc_header_t* child
-);
+UGC_DECL void ugc_write_barrier(ugc_t *gc, enum ugc_barrier_direction_e direction,
+                                ugc_header_t *parent, ugc_header_t *child);
 
 /**
  * @brief Make the GC perform one unit of work.
@@ -127,9 +111,7 @@ ugc_write_barrier(
  *
  * @see ugc_init
  */
-UGC_DECL void
-ugc_step(ugc_t* gc);
-
+UGC_DECL void ugc_step(ugc_t *gc);
 
 /**
  * @brief Perform a collection cycle.
@@ -140,8 +122,7 @@ ugc_step(ugc_t* gc);
  * @remarks If the GC is already in the UGC_SWEEP state, it will leave newly
  * created garbage for the next cycle.
  */
-UGC_DECL void
-ugc_collect(ugc_t* gc);
+UGC_DECL void ugc_collect(ugc_t *gc);
 
 /**
  * @brief Inform the GC of a referred object during the mark phase.
@@ -150,8 +131,7 @@ ugc_collect(ugc_t* gc);
  * @remarks The provided object MUST NOT be NULL.
  * @see ugc_init
  */
-UGC_DECL void
-ugc_visit(ugc_t* gc, ugc_header_t* obj);
+UGC_DECL void ugc_visit(ugc_t *gc, ugc_header_t *obj);
 
 #ifdef UGC_IMPLEMENTATION
 
@@ -161,264 +141,196 @@ ugc_visit(ugc_t* gc, ugc_header_t* obj);
 
 #define UGC_PTR(ptr) ((uintptr_t)ptr & (~0x03))
 #define UGC_TAG(ptr) ((uintptr_t)ptr & 0x03)
-#define UGC_SET_PTR(ptr, val) \
-	do { ptr = (ugc_header_t*)((uintptr_t)val | UGC_TAG(ptr)); } while(0)
-#define UGC_SET_TAG(ptr, val) \
-	do { ptr = (ugc_header_t*)(UGC_PTR(ptr) | (uintptr_t)val); } while(0)
+#define UGC_SET_PTR(ptr, val)                                                                      \
+    do {                                                                                           \
+        ptr = (ugc_header_t *)((uintptr_t)val | UGC_TAG(ptr));                                     \
+    } while (0)
+#define UGC_SET_TAG(ptr, val)                                                                      \
+    do {                                                                                           \
+        ptr = (ugc_header_t *)(UGC_PTR(ptr) | (uintptr_t)val);                                     \
+    } while (0)
 
-static inline void
-ugc_set_next(ugc_header_t* obj, ugc_header_t* value)
-{
-	UGC_SET_PTR(obj->next, value);
+static inline void ugc_set_next(ugc_header_t *obj, ugc_header_t *value) {
+    UGC_SET_PTR(obj->next, value);
 }
 
-static inline ugc_header_t*
-ugc_next(ugc_header_t* obj)
-{
-	return (ugc_header_t*)UGC_PTR(obj->next);
+static inline ugc_header_t *ugc_next(ugc_header_t *obj) {
+    return (ugc_header_t *)UGC_PTR(obj->next);
 }
 
-static inline void
-ugc_set_prev(ugc_header_t* obj, ugc_header_t* value)
-{
-	UGC_SET_PTR(obj->prev, value);
+static inline void ugc_set_prev(ugc_header_t *obj, ugc_header_t *value) {
+    UGC_SET_PTR(obj->prev, value);
 }
 
-static inline ugc_header_t*
-ugc_prev(ugc_header_t* obj)
-{
-	return (ugc_header_t*)UGC_PTR(obj->prev);
+static inline ugc_header_t *ugc_prev(ugc_header_t *obj) {
+    return (ugc_header_t *)UGC_PTR(obj->prev);
 }
 
-static inline void
-ugc_set_color(ugc_header_t* obj, unsigned char color)
-{
-	UGC_SET_TAG(obj->next, color);
+static inline void ugc_set_color(ugc_header_t *obj, unsigned char color) {
+    UGC_SET_TAG(obj->next, color);
 }
 
-static inline unsigned char
-ugc_color(ugc_header_t* obj)
-{
-	return (unsigned char)UGC_TAG(obj->next);
+static inline unsigned char ugc_color(ugc_header_t *obj) {
+    return (unsigned char)UGC_TAG(obj->next);
 }
 
 #else
 
-static inline void
-ugc_set_next(ugc_header_t* obj, ugc_header_t* value)
-{
-	obj->next = value;
-}
+static inline void ugc_set_next(ugc_header_t *obj, ugc_header_t *value) { obj->next = value; }
 
-static inline ugc_header_t*
-ugc_next(ugc_header_t* obj)
-{
-	return obj->next;
-}
+static inline ugc_header_t *ugc_next(ugc_header_t *obj) { return obj->next; }
 
-static inline void
-ugc_set_prev(ugc_header_t* obj, ugc_header_t* value)
-{
-	obj->prev = value;
-}
+static inline void ugc_set_prev(ugc_header_t *obj, ugc_header_t *value) { obj->prev = value; }
 
-static inline ugc_header_t*
-ugc_prev(ugc_header_t* obj)
-{
-	return obj->prev;
-}
+static inline ugc_header_t *ugc_prev(ugc_header_t *obj) { return obj->prev; }
 
-static inline void
-ugc_set_color(ugc_header_t* obj, unsigned char color)
-{
-	obj->color = color;
-}
+static inline void ugc_set_color(ugc_header_t *obj, unsigned char color) { obj->color = color; }
 
-static unsigned char
-ugc_color(ugc_header_t* obj)
-{
-	return obj->color;
-}
+static unsigned char ugc_color(ugc_header_t *obj) { return obj->color; }
 
 #endif
 
-static void
-ugc_push(ugc_header_t* list, ugc_header_t* element)
-{
-	ugc_set_next(element, list);
-	ugc_set_prev(element, list->prev);
-	ugc_set_next(list->prev, element);
-	ugc_set_prev(list, element);
+static void ugc_push(ugc_header_t *list, ugc_header_t *element) {
+    ugc_set_next(element, list);
+    ugc_set_prev(element, list->prev);
+    ugc_set_next(list->prev, element);
+    ugc_set_prev(list, element);
 }
 
-static void
-ugc_unlink(ugc_header_t* element)
-{
-	ugc_header_t* next = ugc_next(element);
-	ugc_header_t* prev = ugc_prev(element);
+static void ugc_unlink(ugc_header_t *element) {
+    ugc_header_t *next = ugc_next(element);
+    ugc_header_t *prev = ugc_prev(element);
 
-	ugc_set_prev(next, prev);
-	ugc_set_next(prev, next);
+    ugc_set_prev(next, prev);
+    ugc_set_next(prev, next);
 }
 
-static void
-ugc_make_gray(ugc_t* gc, ugc_header_t* obj)
-{
-	// Move iterator back before moving obj
-	if(obj == gc->iterator) { gc->iterator = ugc_prev(obj); }
+static void ugc_make_gray(ugc_t *gc, ugc_header_t *obj) {
+    // Move iterator back before moving obj
+    if (obj == gc->iterator) {
+        gc->iterator = ugc_prev(obj);
+    }
 
-	ugc_unlink(obj);
-	ugc_push(gc->to, obj);
-	ugc_set_color(obj, UGC_GRAY);
+    ugc_unlink(obj);
+    ugc_push(gc->to, obj);
+    ugc_set_color(obj, UGC_GRAY);
 }
 
-static void
-ugc_clear(ugc_header_t* list)
-{
-	list->next = list;
-	list->prev = list;
+static void ugc_clear(ugc_header_t *list) {
+    list->next = list;
+    list->prev = list;
 }
 
-static void
-ugc_release_set(ugc_t* gc, ugc_header_t* set)
-{
-	for(ugc_header_t* itr = ugc_next(set); itr != set;)
-	{
-		ugc_header_t* next = ugc_next(itr);
+static void ugc_release_set(ugc_t *gc, ugc_header_t *set) {
+    for (ugc_header_t *itr = ugc_next(set); itr != set;) {
+        ugc_header_t *next = ugc_next(itr);
 
-		gc->release_fn(gc, itr);
+        gc->release_fn(gc, itr);
 
-		itr = next;
-	}
+        itr = next;
+    }
 }
 
-void
-ugc_init(ugc_t* gc, ugc_visit_fn_t scan_fn, ugc_visit_fn_t release_fn)
-{
-	ugc_clear(&gc->set1);
-	ugc_clear(&gc->set2);
+void ugc_init(ugc_t *gc, ugc_visit_fn_t scan_fn, ugc_visit_fn_t release_fn) {
+    ugc_clear(&gc->set1);
+    ugc_clear(&gc->set2);
 
-	gc->state = UGC_IDLE;
-	gc->scan_fn = scan_fn;
-	gc->release_fn = release_fn;
-	gc->white = 0;
-	gc->from = &gc->set1;
-	gc->to = &gc->set2;
-	gc->iterator = gc->to;
-	gc->userdata = NULL;
+    gc->state = UGC_IDLE;
+    gc->scan_fn = scan_fn;
+    gc->release_fn = release_fn;
+    gc->white = 0;
+    gc->from = &gc->set1;
+    gc->to = &gc->set2;
+    gc->iterator = gc->to;
+    gc->userdata = NULL;
 }
 
-void
-ugc_register(ugc_t* gc, ugc_header_t* obj)
-{
-	ugc_push(gc->from, obj);
-	ugc_set_color(obj, gc->white);
+void ugc_register(ugc_t *gc, ugc_header_t *obj) {
+    ugc_push(gc->from, obj);
+    ugc_set_color(obj, gc->white);
 }
 
-void
-ugc_release_all(ugc_t* gc)
-{
-	ugc_release_set(gc, gc->from);
-	ugc_release_set(gc, gc->to);
+void ugc_release_all(ugc_t *gc) {
+    ugc_release_set(gc, gc->from);
+    ugc_release_set(gc, gc->to);
 }
 
-void
-ugc_write_barrier(
-	ugc_t* gc,
-	enum ugc_barrier_direction_e direction,
-	ugc_header_t* parent,
-	ugc_header_t* child
-)
-{
-	unsigned char white = gc->white;
-	unsigned char black = !gc->white;
+void ugc_write_barrier(ugc_t *gc, enum ugc_barrier_direction_e direction, ugc_header_t *parent,
+                       ugc_header_t *child) {
+    unsigned char white = gc->white;
+    unsigned char black = !gc->white;
 
-	if(ugc_color(parent) == black && ugc_color(child) == white)
-	{
-		switch(direction)
-		{
-			case UGC_BARRIER_FORWARD:
-				ugc_make_gray(gc, child);
-				break;
-			case UGC_BARRIER_BACKWARD:
-				ugc_make_gray(gc, parent);
-				break;
-		}
-	}
+    if (ugc_color(parent) == black && ugc_color(child) == white) {
+        switch (direction) {
+        case UGC_BARRIER_FORWARD:
+            ugc_make_gray(gc, child);
+            break;
+        case UGC_BARRIER_BACKWARD:
+            ugc_make_gray(gc, parent);
+            break;
+        }
+    }
 }
 
-void
-ugc_visit(ugc_t* gc, ugc_header_t* obj)
-{
-	if(ugc_color(obj) == gc->white)
-	{
-		ugc_make_gray(gc, obj);
-	}
+void ugc_visit(ugc_t *gc, ugc_header_t *obj) {
+    if (ugc_color(obj) == gc->white) {
+        ugc_make_gray(gc, obj);
+    }
 }
 
-void
-ugc_step(ugc_t* gc)
-{
-	ugc_header_t* obj;
-	ugc_header_t* to = gc->to;
+void ugc_step(ugc_t *gc) {
+    ugc_header_t *obj;
+    ugc_header_t *to = gc->to;
 
-	switch((enum ugc_state_e)gc->state)
-	{
-		case UGC_IDLE:
-			gc->scan_fn(gc, NULL);
-			gc->state = UGC_MARK;
-			break;
-		case UGC_MARK:
-			{
-				obj = ugc_next(gc->iterator);
-				unsigned char white = gc->white;
+    switch ((enum ugc_state_e)gc->state) {
+    case UGC_IDLE:
+        gc->scan_fn(gc, NULL);
+        gc->state = UGC_MARK;
+        break;
+    case UGC_MARK: {
+        obj = ugc_next(gc->iterator);
+        unsigned char white = gc->white;
 
-				if(obj != to)
-				{
-					gc->iterator = obj;
-					ugc_set_color(obj, !white);
-					gc->scan_fn(gc, obj);
-				}
-				else
-				{
-					gc->scan_fn(gc, NULL);
-					obj = ugc_next(gc->iterator);
-					if(obj == to)
-					{
-						// Since we can get interrupted during the sweep phase,
-						// swap "from" and "to" set, flip white color before
-						// starting the sweep phase.
-						ugc_header_t* from = gc->from;
-						gc->from = to;
-						gc->to = from;
-						gc->white = !white;
-						gc->iterator = from->next;
-						gc->state = UGC_SWEEP;
-					}
-				}
-			}
-			break;
-		case UGC_SWEEP:
-			obj = gc->iterator;
-			if(obj != to)
-			{
-				gc->iterator = ugc_next(obj);
-				gc->release_fn(gc, obj);
-			}
-			else
-			{
-				ugc_clear(to);
-				gc->state = UGC_IDLE;
-			}
-			break;
-	}
+        if (obj != to) {
+            gc->iterator = obj;
+            ugc_set_color(obj, !white);
+            gc->scan_fn(gc, obj);
+        } else {
+            gc->scan_fn(gc, NULL);
+            obj = ugc_next(gc->iterator);
+            if (obj == to) {
+                // Since we can get interrupted during the sweep phase,
+                // swap "from" and "to" set, flip white color before
+                // starting the sweep phase.
+                ugc_header_t *from = gc->from;
+                gc->from = to;
+                gc->to = from;
+                gc->white = !white;
+                gc->iterator = from->next;
+                gc->state = UGC_SWEEP;
+            }
+        }
+    } break;
+    case UGC_SWEEP:
+        obj = gc->iterator;
+        if (obj != to) {
+            gc->iterator = ugc_next(obj);
+            gc->release_fn(gc, obj);
+        } else {
+            ugc_clear(to);
+            gc->state = UGC_IDLE;
+        }
+        break;
+    }
 }
 
-void
-ugc_collect(ugc_t* gc)
-{
-	if(gc->state == UGC_IDLE) { ugc_step(gc); }
-	while(gc->state != UGC_IDLE) { ugc_step(gc); }
+void ugc_collect(ugc_t *gc) {
+    if (gc->state == UGC_IDLE) {
+        ugc_step(gc);
+    }
+    while (gc->state != UGC_IDLE) {
+        ugc_step(gc);
+    }
 }
 
 #endif

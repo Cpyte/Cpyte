@@ -1,4 +1,4 @@
-def branch_value(flag int) -> int:
+def branch_value(flag: int) -> int:
     int value = 0
     if flag == 0:
         value = 10
@@ -6,7 +6,7 @@ def branch_value(flag int) -> int:
         value = 20
     return value + 1
 
-def switch_value(flag int) -> int:
+def switch_value(flag: int) -> int:
     int value = 0
     switch flag:
         case 0:

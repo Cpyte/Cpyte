@@ -8,17 +8,17 @@ struct Node:
     int value
 
 public def main() -> int:
-    char* c = (new char)
+    char* c = new char
     c[0] = 99
     print(int(c[0]))
     del c
     print(has(c))
-    Node* n = (new Node)
+    Node* n = new Node
     n.value = 7
     print(n.value)
     del n
     print(has(n))
-    int[] i = (new int[4])
+    int[] i = new int[4]
     i[1] = 5
     print(i[1])
     del i

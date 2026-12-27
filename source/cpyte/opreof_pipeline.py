@@ -16,6 +16,7 @@ Conservative rules that remain true:
 - Only integer base types in the supported set (no float/big/str/dyn/pointers).
 - No function calls, no side effects.
 """
+
 from __future__ import annotations
 
 import os
@@ -173,7 +174,11 @@ def _ast_to_opreof(node: Any, opreof_mod, opty):
         vt = _infer_expr_type(node) or _base_type(getattr(node, "inferred_type", None))
         if vt is None:
             # assume same as result context
-            vt_base = _base_type(str(getattr(opty, "name", ""))) if hasattr(opty, "name") else None
+            vt_base = (
+                _base_type(str(getattr(opty, "name", "")))
+                if hasattr(opty, "name")
+                else None
+            )
             if vt_base is None:
                 return None
             vty = _to_opreof_type(opreof_mod, vt_base)

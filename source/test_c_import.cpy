@@ -1,4 +1,4 @@
-import "test_import.c"
+import test_import.c
 
 def main():
     int x

@@ -6,19 +6,25 @@
 
 /* --- Platform-specific headers --- */
 #ifdef _WIN32
-#  define WIN32_LEAN_AND_MEAN
-#  include <windows.h>
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 typedef CRITICAL_SECTION cpy_mutex_t;
-#  define CPY_MUTEX_INIT(ctx) do { InitializeCriticalSection(&(ctx)); } while(0)
-#  define CPY_MUTEX_LOCK(ctx)   EnterCriticalSection(ctx)
-#  define CPY_MUTEX_UNLOCK(ctx) LeaveCriticalSection(ctx)
+#define CPY_MUTEX_INIT(ctx)                                                                        \
+    do {                                                                                           \
+        InitializeCriticalSection(&(ctx));                                                         \
+    } while (0)
+#define CPY_MUTEX_LOCK(ctx) EnterCriticalSection(ctx)
+#define CPY_MUTEX_UNLOCK(ctx) LeaveCriticalSection(ctx)
 #else
-#  include <unistd.h>
-#  include <pthread.h>
+#include <unistd.h>
+#include <pthread.h>
 typedef pthread_mutex_t cpy_mutex_t;
-#  define CPY_MUTEX_INIT(ctx) do { (ctx) = (cpy_mutex_t)PTHREAD_MUTEX_INITIALIZER; } while(0)
-#  define CPY_MUTEX_LOCK(ctx)   pthread_mutex_lock(ctx)
-#  define CPY_MUTEX_UNLOCK(ctx) pthread_mutex_unlock(ctx)
+#define CPY_MUTEX_INIT(ctx)                                                                        \
+    do {                                                                                           \
+        (ctx) = (cpy_mutex_t)PTHREAD_MUTEX_INITIALIZER;                                            \
+    } while (0)
+#define CPY_MUTEX_LOCK(ctx) pthread_mutex_lock(ctx)
+#define CPY_MUTEX_UNLOCK(ctx) pthread_mutex_unlock(ctx)
 #endif
 
 /* --- Unwind API (Itanium ABI: GCC / Clang on Linux / macOS / BSD) --- */
@@ -27,17 +33,20 @@ typedef pthread_mutex_t cpy_mutex_t;
 /* and replaced with stubs that abort if意外ly called.                    */
 #ifndef _WIN32
 #include <unwind.h>
-typedef _Unwind_Reason_Code           cpy_unwind_reason_t;
-typedef struct _Unwind_Exception  cpy_unwind_exc_t;
-typedef struct _Unwind_Context    cpy_unwind_ctx_t;
+typedef _Unwind_Reason_Code cpy_unwind_reason_t;
+typedef struct _Unwind_Exception cpy_unwind_exc_t;
+typedef struct _Unwind_Context cpy_unwind_ctx_t;
 #else
 /* Minimal forward declarations so the type names exist for stubs. */
-typedef struct cpy_unwind_exc_stub { int dummy; } cpy_unwind_exc_t;
-typedef struct cpy_unwind_ctx_stub { int dummy; } cpy_unwind_ctx_t;
+typedef struct cpy_unwind_exc_stub {
+    int dummy;
+} cpy_unwind_exc_t;
+typedef struct cpy_unwind_ctx_stub {
+    int dummy;
+} cpy_unwind_ctx_t;
 typedef int cpy_unwind_reason_t;
 #define _URC_FATAL_PHASE1_ERROR 3
 #endif
-
 
 //Fixed for Non-POSIX os support (ISO C)
 // PERFORMANCE: Small string optimization (SSO) for strings ≤ 15 bytes
@@ -59,7 +68,10 @@ static char *cpyte_strdup(const char *s) {
 }
 
 // Union-based fast double/uint64 conversion (eliminates memcpy overhead)
-typedef union { uint64_t i; double d; } double_uint64_t;
+typedef union {
+    uint64_t i;
+    double d;
+} double_uint64_t;
 
 static inline uint64_t double_to_uint64(double d) {
     double_uint64_t u;
@@ -78,67 +90,46 @@ void *bigint_from_int(int64_t v);
 void bigint_print(void *n);
 char *bigint_to_str(void *n);
 
-void
-print_int(int n) {
-    printf("%d\n", n);
-}
+void print_int(int n) { printf("%d\n", n); }
 
-void
-print_int64(int64_t n) {
-    printf("%lld\n", (long long)n);
-}
+void print_int64(int64_t n) { printf("%lld\n", (long long)n); }
 
-void
-print_uint64(uint64_t n) {
-    printf("%llu\n", (unsigned long long)n);
-}
+void print_uint64(uint64_t n) { printf("%llu\n", (unsigned long long)n); }
 
-void print_hex(int64_t n) {
-    printf("0x%llx\n", (unsigned long long)n);
-}
+void print_hex(int64_t n) { printf("0x%llx\n", (unsigned long long)n); }
 
-void
-print_double(double d) {
-    printf("%f\n", d);
-}
+void print_double(double d) { printf("%f\n", d); }
 
-void
-print_str(const char *s) {
-    printf("%s\n", s);
-}
+void print_str(const char *s) { printf("%s\n", s); }
 
-static char *
-_cpy_dupstr(const char *buf) {
+static char *_cpy_dupstr(const char *buf) {
     size_t len = strlen(buf);
     char *s = malloc(len + 1);
-    if (!s) return NULL;
+    if (!s)
+        return NULL;
     memcpy(s, buf, len + 1);
     return s;
 }
 
-char *
-str_of_int64(int64_t n) {
+char *str_of_int64(int64_t n) {
     char buf[32];
     snprintf(buf, sizeof(buf), "%lld", (long long)n);
     return _cpy_dupstr(buf);
 }
 
-char *
-str_of_uint64(uint64_t n) {
+char *str_of_uint64(uint64_t n) {
     char buf[32];
     snprintf(buf, sizeof(buf), "%llu", (unsigned long long)n);
     return _cpy_dupstr(buf);
 }
 
-char *
-str_of_ptr(int64_t n) {
+char *str_of_ptr(int64_t n) {
     char buf[32];
     snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)n);
     return _cpy_dupstr(buf);
 }
 
-char *
-str_of_double(double d) {
+char *str_of_double(double d) {
     char buf[64];
     snprintf(buf, sizeof(buf), "%.6f", d);
     return _cpy_dupstr(buf);
@@ -146,20 +137,19 @@ str_of_double(double d) {
 
 // Optimized string concatenation: concatenate `left` with a constant string `right`
 // where `right_len` is the known compile-time length of `right`
-char *
-str_concat_const(const char *left, const char *right, size_t right_len) {
+char *str_concat_const(const char *left, const char *right, size_t right_len) {
     size_t left_len = strlen(left);
     size_t total_len = left_len + right_len;
     char *result = malloc(total_len + 1);
-    if (!result) return NULL;
+    if (!result)
+        return NULL;
     memcpy(result, left, left_len);
     memcpy(result + left_len, right, right_len);
     result[total_len] = '\0';
     return result;
 }
 
-int
-input_int(void) {
+int input_int(void) {
     char buf[128];
     if (!fgets(buf, sizeof(buf), stdin)) {
         return 0; // EOF
@@ -177,23 +167,23 @@ input_int(void) {
     return (int)v;
 }
 
-void *
-bigint_input(void) {
+void *bigint_input(void) {
     char buf[1024];
     if (!fgets(buf, sizeof(buf), stdin)) {
         return bigint_from_int(0); // EOF
     }
     char *p = buf;
-    while (*p == ' ' || *p == '\t') p++;
+    while (*p == ' ' || *p == '\t')
+        p++;
     size_t len = strlen(p);
-    while (len > 0 && (p[len-1] == '\n' || p[len-1] == '\r' || p[len-1] == ' ' || p[len-1] == '\t')) {
+    while (len > 0 &&
+           (p[len - 1] == '\n' || p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) {
         p[--len] = '\0';
     }
     return bigint_from_str(p);
 }
 
-char*
-input_str(void) {
+char *input_str(void) {
     size_t cap = 256;
     size_t len = 0;
     char *buf = malloc(cap);
@@ -203,7 +193,8 @@ input_str(void) {
     }
     int c;
     while ((c = getchar()) != EOF && c != '\n') {
-        if (c == '\r') continue;   /* tolerate CRLF input */
+        if (c == '\r')
+            continue; /* tolerate CRLF input */
         if (len + 1 >= cap) {
             cap *= 2;
             char *tmp = realloc(buf, cap);
@@ -229,8 +220,7 @@ typedef struct {
     const char *message;
 } cpy_exception;
 
-static void
-cpy_exception_cleanup(cpy_unwind_reason_t reason, cpy_unwind_exc_t *e) {
+static void cpy_exception_cleanup(cpy_unwind_reason_t reason, cpy_unwind_exc_t *e) {
     (void)reason;
     free(e);
 }
@@ -239,8 +229,7 @@ typedef struct {
     int dummy;
 } cpy_exception;
 
-static void
-cpy_exception_cleanup(int reason, cpy_unwind_exc_t *e) {
+static void cpy_exception_cleanup(int reason, cpy_unwind_exc_t *e) {
     (void)reason;
     (void)e;
 }
@@ -249,21 +238,20 @@ cpy_exception_cleanup(int reason, cpy_unwind_exc_t *e) {
 #ifndef _WIN32
 /* ---- Itanium ABI unwind helpers (GCC / Clang on POSIX) ---- */
 
-#define DW_EH_PE_omit     0xff
-#define DW_EH_PE_absptr   0x00
-#define DW_EH_PE_uleb128  0x01
-#define DW_EH_PE_udata2   0x02
-#define DW_EH_PE_udata4   0x03
-#define DW_EH_PE_udata8   0x04
-#define DW_EH_PE_sleb128  0x09
-#define DW_EH_PE_sdata2   0x0a
-#define DW_EH_PE_sdata4   0x0b
-#define DW_EH_PE_sdata8   0x0c
-#define DW_EH_PE_pcrel    0x10
+#define DW_EH_PE_omit 0xff
+#define DW_EH_PE_absptr 0x00
+#define DW_EH_PE_uleb128 0x01
+#define DW_EH_PE_udata2 0x02
+#define DW_EH_PE_udata4 0x03
+#define DW_EH_PE_udata8 0x04
+#define DW_EH_PE_sleb128 0x09
+#define DW_EH_PE_sdata2 0x0a
+#define DW_EH_PE_sdata4 0x0b
+#define DW_EH_PE_sdata8 0x0c
+#define DW_EH_PE_pcrel 0x10
 #define DW_EH_PE_indirect 0x80
 
-static uintptr_t
-cpy_read_uleb128(const uint8_t **p) {
+static uintptr_t cpy_read_uleb128(const uint8_t **p) {
     uintptr_t result = 0;
     int shift = 0;
     uint8_t byte;
@@ -275,8 +263,7 @@ cpy_read_uleb128(const uint8_t **p) {
     return result;
 }
 
-static uintptr_t
-cpy_read_sleb128(const uint8_t **p) {
+static uintptr_t cpy_read_sleb128(const uint8_t **p) {
     uintptr_t result = 0;
     int shift = 0;
     uint8_t byte;
@@ -290,8 +277,7 @@ cpy_read_sleb128(const uint8_t **p) {
     return result;
 }
 
-static uintptr_t
-cpy_read_encoded_ptr(const uint8_t **p, uint8_t enc) {
+static uintptr_t cpy_read_encoded_ptr(const uint8_t **p, uint8_t enc) {
     if (enc == DW_EH_PE_omit)
         return 0;
     uintptr_t result = 0;
@@ -366,8 +352,7 @@ typedef struct {
     int is_handler;
 } cpy_call_site;
 
-static void
-cpy_find_call_site(cpy_unwind_ctx_t *context, cpy_call_site *out) {
+static void cpy_find_call_site(cpy_unwind_ctx_t *context, cpy_call_site *out) {
     out->landing_pad = 0;
     out->found = 0;
     out->is_handler = 0;
@@ -382,9 +367,8 @@ cpy_find_call_site(cpy_unwind_ctx_t *context, cpy_call_site *out) {
 
     const uint8_t *p = lsda;
     uint8_t lpstart_enc = *p++;
-    uintptr_t lp_start = lpstart_enc == DW_EH_PE_omit
-                             ? func_start
-                             : cpy_read_encoded_ptr(&p, lpstart_enc);
+    uintptr_t lp_start =
+        lpstart_enc == DW_EH_PE_omit ? func_start : cpy_read_encoded_ptr(&p, lpstart_enc);
     uint8_t ttype_enc = *p++;
     if (ttype_enc != DW_EH_PE_omit)
         (void)cpy_read_uleb128(&p);
@@ -407,10 +391,8 @@ cpy_find_call_site(cpy_unwind_ctx_t *context, cpy_call_site *out) {
     }
 }
 
-_Unwind_Reason_Code
-cpy_personality(
-    int version, _Unwind_Action actions, uint64_t exception_class,
-    cpy_unwind_exc_t *exception_object, cpy_unwind_ctx_t *context) {
+_Unwind_Reason_Code cpy_personality(int version, _Unwind_Action actions, uint64_t exception_class,
+                                    cpy_unwind_exc_t *exception_object, cpy_unwind_ctx_t *context) {
     (void)version;
     (void)exception_class;
     cpy_call_site m;
@@ -426,8 +408,7 @@ cpy_personality(
     return _URC_CONTINUE_UNWIND;
 }
 
-void
-cpy_raise_exception(const char *type_name, const char *message) {
+void cpy_raise_exception(const char *type_name, const char *message) {
     // PERFORMANCE: Use malloc instead of calloc - we initialize all fields anyway
     cpy_exception *exc = (cpy_exception *)malloc(sizeof(cpy_exception));
     if (exc == NULL) {
@@ -443,8 +424,7 @@ cpy_raise_exception(const char *type_name, const char *message) {
     abort();
 }
 
-void
-cpy_resume(void *exception_object) {
+void cpy_resume(void *exception_object) {
     _Unwind_Resume((cpy_unwind_exc_t *)exception_object);
     abort();
 }
@@ -457,31 +437,29 @@ typedef struct {
     int is_handler;
 } cpy_call_site;
 
-static void
-cpy_find_call_site(cpy_unwind_ctx_t *context, cpy_call_site *out) {
+static void cpy_find_call_site(cpy_unwind_ctx_t *context, cpy_call_site *out) {
     (void)context;
     out->landing_pad = 0;
     out->found = 0;
     out->is_handler = 0;
 }
 
-cpy_unwind_reason_t
-cpy_personality(
-    int version, int actions, uint64_t exception_class,
-    cpy_unwind_exc_t *exception_object, cpy_unwind_ctx_t *context) {
-    (void)version; (void)actions; (void)exception_class;
-    (void)exception_object; (void)context;
+cpy_unwind_reason_t cpy_personality(int version, int actions, uint64_t exception_class,
+                                    cpy_unwind_exc_t *exception_object, cpy_unwind_ctx_t *context) {
+    (void)version;
+    (void)actions;
+    (void)exception_class;
+    (void)exception_object;
+    (void)context;
     return _URC_FATAL_PHASE1_ERROR;
 }
 
-void
-cpy_raise_exception(const char *type_name, const char *message) {
+void cpy_raise_exception(const char *type_name, const char *message) {
     fprintf(stderr, "uncaught exception: %s: %s\n", type_name, message);
     abort();
 }
 
-void
-cpy_resume(void *exception_object) {
+void cpy_resume(void *exception_object) {
     (void)exception_object;
     abort();
 }
@@ -497,16 +475,16 @@ cpy_resume(void *exception_object) {
 
 enum {
     DYN_NONE = 0,
-    DYN_INT = 1,      // int32 (sign-extended to 64)
+    DYN_INT = 1, // int32 (sign-extended to 64)
     DYN_INT64 = 2,
     DYN_UINT64 = 3,
-    DYN_CHAR = 4,     // i8 (zero-extended)
-    DYN_BOOL = 5,     // 0/1
-    DYN_DOUBLE = 6,   // f64, stored as bit-cast u64
-    DYN_STR = 7,      // char* / i8*
-    DYN_BIG = 8,      // bigint*
-    DYN_PTR = 9,      // any other pointer
-    DYN_LIST = 10     // dynamic[] array (DynValue*)
+    DYN_CHAR = 4,   // i8 (zero-extended)
+    DYN_BOOL = 5,   // 0/1
+    DYN_DOUBLE = 6, // f64, stored as bit-cast u64
+    DYN_STR = 7,    // char* / i8*
+    DYN_BIG = 8,    // bigint*
+    DYN_PTR = 9,    // any other pointer
+    DYN_LIST = 10   // dynamic[] array (DynValue*)
 };
 
 typedef struct {
@@ -517,7 +495,7 @@ typedef struct {
 
 typedef struct {
     const char *name;
-    uint32_t hash;  // PERFORMANCE: Cache hash to avoid recomputation
+    uint32_t hash; // PERFORMANCE: Cache hash to avoid recomputation
     Dynamic *data;
 } DynSlot;
 
@@ -539,12 +517,14 @@ static intern_entry_t *intern_pool[INTERN_POOL_SIZE];
 static inline uint32_t intern_hash(const char *s) {
     uint32_t h = 5381;
     unsigned char c;
-    while ((c = *s++)) h = ((h << 5) + h) + c;  // djb2 hash
+    while ((c = *s++))
+        h = ((h << 5) + h) + c; // djb2 hash
     return h;
 }
 
 static const char *intern_string(const char *s) {
-    if (s == NULL) return NULL;
+    if (s == NULL)
+        return NULL;
     uint32_t h = intern_hash(s);
     size_t idx = h & (INTERN_POOL_SIZE - 1);
 
@@ -558,7 +538,8 @@ static const char *intern_string(const char *s) {
 
     // Not interned, add to pool
     char *dup = cpyte_strdup(s);
-    if (dup == NULL) return s;  // Fallback on allocation failure
+    if (dup == NULL)
+        return s; // Fallback on allocation failure
 
     intern_entry_t *new_entry = malloc(sizeof(intern_entry_t));
     if (new_entry == NULL) {
@@ -573,8 +554,7 @@ static const char *intern_string(const char *s) {
     return dup;
 }
 
-static uint32_t
-dyn_hash(const char *s) {
+static uint32_t dyn_hash(const char *s) {
     uint32_t h = 2166136261u;
     while (*s) {
         h ^= (uint8_t)*s++;
@@ -583,23 +563,21 @@ dyn_hash(const char *s) {
     return h;
 }
 
-static void
-dyn_rehash(DynSlot *table, size_t capacity) {
+static void dyn_rehash(DynSlot *table, size_t capacity) {
     // PERFORMANCE: Single-pass rehash - no need to clear table first
     // Direct copy entries to new table, rely on linear probing to handle collisions
     for (size_t i = 0; i < dyn_capacity; i++) {
         DynSlot *slot = &dyn_table[i];
         if (slot->name == NULL)
             continue;
-        size_t idx = slot->hash & (capacity - 1);  // Use cached hash
+        size_t idx = slot->hash & (capacity - 1); // Use cached hash
         while (table[idx].name != NULL)
             idx = (idx + 1) & (capacity - 1);
-        table[idx] = *slot;  // Direct struct copy, no memset needed
+        table[idx] = *slot; // Direct struct copy, no memset needed
     }
 }
 
-static int
-dyn_grow(void) {
+static int dyn_grow(void) {
     size_t new_cap = dyn_capacity ? dyn_capacity * 2 : 64;
     DynSlot *new_table = calloc(new_cap, sizeof(DynSlot));
     if (new_table == NULL)
@@ -611,8 +589,7 @@ dyn_grow(void) {
     return 0;
 }
 
-static Dynamic *
-dyn_lookup(const char *name) {
+static Dynamic *dyn_lookup(const char *name) {
     /* Missing names are a normal path for truthiness and `del`; short-circuit
      * before hashing or touching the zero-capacity table. */
     if (name == NULL || dyn_table == NULL || dyn_capacity == 0)
@@ -656,7 +633,7 @@ void assign(const char *name, int kind, uint64_t data) {
                 data_slot->kind = kind;
                 data_slot->data = data;
                 slot->name = interned;
-                slot->hash = h;  // PERFORMANCE: Cache hash
+                slot->hash = h; // PERFORMANCE: Cache hash
                 slot->data = data_slot;
                 dyn_count++;
                 return;
@@ -672,14 +649,12 @@ void assign(const char *name, int kind, uint64_t data) {
     }
 }
 
-static int
-dyn_is_numeric(int kind) {
-    return kind == DYN_INT || kind == DYN_INT64 || kind == DYN_UINT64 ||
-           kind == DYN_CHAR || kind == DYN_BOOL || kind == DYN_DOUBLE;
+static int dyn_is_numeric(int kind) {
+    return kind == DYN_INT || kind == DYN_INT64 || kind == DYN_UINT64 || kind == DYN_CHAR ||
+           kind == DYN_BOOL || kind == DYN_DOUBLE;
 }
 
-uint64_t
-dyn_as(const char *name, int want_kind) {
+uint64_t dyn_as(const char *name, int want_kind) {
     Dynamic *d = dyn_lookup(name);
     if (d == NULL) {
         fprintf(stderr, "dynamic variable '%s' does not exist\n", name);
@@ -700,8 +675,7 @@ dyn_as(const char *name, int want_kind) {
             double v = uint64_to_double(d->data);
             return (uint64_t)(int64_t)v;
         }
-        double v = (k == DYN_UINT64) ? (double)(uint64_t)d->data
-                                     : (double)(int64_t)d->data;
+        double v = (k == DYN_UINT64) ? (double)(uint64_t)d->data : (double)(int64_t)d->data;
         return double_to_uint64(v);
     }
     if ((k == DYN_STR || k == DYN_PTR) && (want_kind == DYN_STR || want_kind == DYN_PTR))
@@ -710,8 +684,7 @@ dyn_as(const char *name, int want_kind) {
     abort();
 }
 
-int
-dyn_truthy(const char *name) {
+int dyn_truthy(const char *name) {
     Dynamic *d = dyn_lookup(name);
     if (d == NULL || d->kind == DYN_NONE)
         return 0;
@@ -722,8 +695,7 @@ dyn_truthy(const char *name) {
     return d->data != 0;
 }
 
-void
-dyn_print(const char *name) {
+void dyn_print(const char *name) {
     Dynamic *d = dyn_lookup(name);
     if (d == NULL || d->kind == DYN_NONE) {
         printf("0\n");
@@ -765,8 +737,7 @@ dyn_print(const char *name) {
     }
 }
 
-char *
-dyn_str(const char *name) {
+char *dyn_str(const char *name) {
     Dynamic *d = dyn_lookup(name);
     if (d == NULL || d->kind == DYN_NONE)
         return cpyte_strdup("0");
@@ -816,30 +787,27 @@ typedef struct {
 } CpyArrayHeader;
 
 typedef void *(*cpyte_array_alloc_hook_t)(size_t elem_size, size_t count);
-typedef void *(*cpyte_array_reserve_hook_t)(void *arr, size_t elem_size,
-                                            size_t increment);
+typedef void *(*cpyte_array_reserve_hook_t)(void *arr, size_t elem_size, size_t increment);
 static cpyte_array_alloc_hook_t cpyte_gc_array_alloc_hook;
 static cpyte_array_reserve_hook_t cpyte_gc_array_reserve_hook;
 
 /* Installed internally by gc_runtime.c during gc_init.  Keeping the hook in
  * this runtime lets C helpers such as str_split() and dynamic-list repetition
  * become GC-managed without changing their public ABI or the --nogc path. */
-void
-cpyte_array_set_gc_hooks(cpyte_array_alloc_hook_t alloc_hook,
-                         cpyte_array_reserve_hook_t reserve_hook) {
+void cpyte_array_set_gc_hooks(cpyte_array_alloc_hook_t alloc_hook,
+                              cpyte_array_reserve_hook_t reserve_hook) {
     cpyte_gc_array_alloc_hook = alloc_hook;
     cpyte_gc_array_reserve_hook = reserve_hook;
 }
 
-void*
-cpyte_array_alloc(size_t elem_size, size_t count) {
+void *cpyte_array_alloc(size_t elem_size, size_t count) {
     if (cpyte_gc_array_alloc_hook != NULL) {
         return cpyte_gc_array_alloc_hook(elem_size, count);
     }
     if (count != 0 && elem_size > (SIZE_MAX - sizeof(CpyArrayHeader)) / count)
         return NULL;
     size_t total_size = sizeof(CpyArrayHeader) + elem_size * count;
-    CpyArrayHeader *header = (CpyArrayHeader*)malloc(total_size);
+    CpyArrayHeader *header = (CpyArrayHeader *)malloc(total_size);
     if (header == NULL) {
         return NULL;
     }
@@ -848,28 +816,26 @@ cpyte_array_alloc(size_t elem_size, size_t count) {
     return header->data;
 }
 
-int64_t
-cpyte_array_len(void *arr) {
-    if (arr == NULL) return 0;
-    CpyArrayHeader *header = (CpyArrayHeader*)((char*)arr - sizeof(CpyArrayHeader));
+int64_t cpyte_array_len(void *arr) {
+    if (arr == NULL)
+        return 0;
+    CpyArrayHeader *header = (CpyArrayHeader *)((char *)arr - sizeof(CpyArrayHeader));
     return (int64_t)header->length;
 }
 
-void
-cpyte_array_set_len(void *arr, size_t new_len) {
-    if (arr == NULL) return;
-    CpyArrayHeader *header = (CpyArrayHeader*)((char*)arr - sizeof(CpyArrayHeader));
+void cpyte_array_set_len(void *arr, size_t new_len) {
+    if (arr == NULL)
+        return;
+    CpyArrayHeader *header = (CpyArrayHeader *)((char *)arr - sizeof(CpyArrayHeader));
     header->length = new_len;
 }
 
-void
-cpyte_array_unregister(void *arr) {
+void cpyte_array_unregister(void *arr) {
     // No-op with length-prefixed header: the header is freed with the array
     (void)arr;
 }
 
-void
-cpyte_array_register(void *arr, int64_t n) {
+void cpyte_array_register(void *arr, int64_t n) {
     // Backward-compatibility shim for packages built against the pre-v4.1.0
     // hash-table array registry. New arrays carry their length in the
     // length-prefixed header (see cpyte_array_alloc), so registration is a
@@ -882,23 +848,25 @@ cpyte_array_register(void *arr, int64_t n) {
  * Returns the (possibly moved) data pointer.  When growing is needed a new
  * header + buffer is realloc'd (which can often grow in-place), which
  * is more efficient than malloc+memcpy+free. */
-void*
-cpyte_array_reserve(void *arr, size_t elem_size, size_t increment) {
+void *cpyte_array_reserve(void *arr, size_t elem_size, size_t increment) {
     if (cpyte_gc_array_reserve_hook != NULL) {
         return cpyte_gc_array_reserve_hook(arr, elem_size, increment);
     }
-    if (arr == NULL) return arr;
-    if (elem_size == 0) return arr;
-    CpyArrayHeader *header = (CpyArrayHeader*)((char*)arr - sizeof(CpyArrayHeader));
+    if (arr == NULL)
+        return arr;
+    if (elem_size == 0)
+        return arr;
+    CpyArrayHeader *header = (CpyArrayHeader *)((char *)arr - sizeof(CpyArrayHeader));
     if (increment > SIZE_MAX - header->length)
         return arr;
     size_t want = header->length + increment;
     if (want <= header->capacity) {
-        return arr;  /* enough room – no realloc */
+        return arr; /* enough room – no realloc */
     }
     /* Double until we have room, minimum 4 */
     size_t ncap = header->capacity;
-    if (ncap < 4) ncap = 4;
+    if (ncap < 4)
+        ncap = 4;
     while (ncap < want) {
         if (ncap > SIZE_MAX / 2)
             ncap = want;
@@ -910,8 +878,9 @@ cpyte_array_reserve(void *arr, size_t elem_size, size_t increment) {
     size_t bytes = sizeof(CpyArrayHeader) + elem_size * ncap;
     /* Use realloc instead of malloc+memcpy+free for better performance */
     size_t old_length = header->length;
-    CpyArrayHeader *nu = (CpyArrayHeader*)realloc(header, bytes);
-    if (nu == NULL) return arr;  /* OOM – caller gets old pointer */
+    CpyArrayHeader *nu = (CpyArrayHeader *)realloc(header, bytes);
+    if (nu == NULL)
+        return arr; /* OOM – caller gets old pointer */
     nu->length = old_length;
     nu->capacity = ncap;
     return nu->data;
@@ -928,10 +897,10 @@ cpyte_array_reserve(void *arr, size_t elem_size, size_t increment) {
 // ---------------------------------------------------------------------------
 
 #define DYN_ARENA_INITIAL_SLOTS 2048
-#define DYN_ARENA_MAX_SLOTS (1024 * 1024)  /* Safety limit */
+#define DYN_ARENA_MAX_SLOTS (1024 * 1024) /* Safety limit */
 
 typedef struct {
-    int      kind;
+    int kind;
     uint64_t data;
 } DynValue;
 
@@ -939,17 +908,16 @@ static DynValue *dyn_arena;
 static size_t dyn_arena_capacity;
 static size_t dyn_arena_slots_used;
 
-static int
-dyn_arena_ensure_capacity(size_t required_slot) {
+static int dyn_arena_ensure_capacity(size_t required_slot) {
     if (required_slot < dyn_arena_capacity) {
-        return 0;  /* Already have capacity */
+        return 0; /* Already have capacity */
     }
 
     if (dyn_arena_capacity == 0) {
         /* First allocation */
         dyn_arena_capacity = DYN_ARENA_INITIAL_SLOTS;
         // PERFORMANCE: Use malloc instead of calloc - we'll initialize on first use
-        dyn_arena = (DynValue*)malloc(dyn_arena_capacity * sizeof(DynValue));
+        dyn_arena = (DynValue *)malloc(dyn_arena_capacity * sizeof(DynValue));
         if (dyn_arena == NULL) {
             fprintf(stderr, "dyn_arena: initial allocation failed\n");
             return -1;
@@ -971,7 +939,7 @@ dyn_arena_ensure_capacity(size_t required_slot) {
             return -1;
         }
 
-        DynValue *new_arena = (DynValue*)realloc(dyn_arena, new_capacity * sizeof(DynValue));
+        DynValue *new_arena = (DynValue *)realloc(dyn_arena, new_capacity * sizeof(DynValue));
         if (new_arena == NULL) {
             fprintf(stderr, "dyn_arena: expansion failed (from %zu to %zu slots)\n",
                     dyn_arena_capacity, new_capacity);
@@ -991,8 +959,7 @@ dyn_arena_ensure_capacity(size_t required_slot) {
     return 0;
 }
 
-DynValue *
-dyn_slot_ptr(int slot) {
+DynValue *dyn_slot_ptr(int slot) {
     if (slot < 0) {
         fprintf(stderr, "dyn_slot_ptr: invalid slot %d\n", slot);
         abort();
@@ -1010,23 +977,20 @@ dyn_slot_ptr(int slot) {
     return &dyn_arena[slot];
 }
 
-void
-dyn_set(int slot, int kind, uint64_t data) {
+void dyn_set(int slot, int kind, uint64_t data) {
     DynValue *slot_ptr = dyn_slot_ptr(slot);
     slot_ptr->kind = kind;
     slot_ptr->data = data;
 }
 
-int
-dyn_kind(int slot) {
+int dyn_kind(int slot) {
     if (slot < 0 || (size_t)slot >= dyn_arena_slots_used) {
         return DYN_NONE;
     }
     return dyn_arena[slot].kind;
 }
 
-uint64_t
-dyn_get(int slot, int want_kind) {
+uint64_t dyn_get(int slot, int want_kind) {
     if (slot < 0 || (size_t)slot >= dyn_arena_slots_used) {
         return 0;
     }
@@ -1042,8 +1006,7 @@ dyn_get(int slot, int want_kind) {
             double v = uint64_to_double(data);
             return (uint64_t)(int64_t)v;
         }
-        double v = (k == DYN_UINT64) ? (double)(uint64_t)data
-                                     : (double)(int64_t)data;
+        double v = (k == DYN_UINT64) ? (double)(uint64_t)data : (double)(int64_t)data;
         return double_to_uint64(v);
     }
     if ((k == DYN_STR || k == DYN_PTR) && (want_kind == DYN_STR || want_kind == DYN_PTR))
@@ -1051,8 +1014,7 @@ dyn_get(int slot, int want_kind) {
     return data;
 }
 
-uint64_t
-dyn_as_v(int k, uint64_t b, int want_kind) {
+uint64_t dyn_as_v(int k, uint64_t b, int want_kind) {
     if (k == want_kind)
         return b;
     if (dyn_is_numeric(k) && dyn_is_numeric(want_kind)) {
@@ -1070,8 +1032,7 @@ dyn_as_v(int k, uint64_t b, int want_kind) {
     return b;
 }
 
-int
-dyn_truthy_v(int k, uint64_t b) {
+int dyn_truthy_v(int k, uint64_t b) {
     if (k == DYN_NONE)
         return 0;
     if (k == DYN_DOUBLE) {
@@ -1081,11 +1042,9 @@ dyn_truthy_v(int k, uint64_t b) {
     return b != 0;
 }
 
-static void
-dyn_elem_to_file(FILE *f, int k, uint64_t b);
+static void dyn_elem_to_file(FILE *f, int k, uint64_t b);
 
-static void
-dyn_list_to_file(FILE *f, uint64_t b) {
+static void dyn_list_to_file(FILE *f, uint64_t b) {
     DynValue *arr = (DynValue *)(uintptr_t)b;
     int64_t n = cpyte_array_len(arr);
     fputc('[', f);
@@ -1097,8 +1056,7 @@ dyn_list_to_file(FILE *f, uint64_t b) {
     fputc(']', f);
 }
 
-static void
-dyn_elem_to_file(FILE *f, int k, uint64_t b) {
+static void dyn_elem_to_file(FILE *f, int k, uint64_t b) {
     switch (k) {
     case DYN_INT:
         fprintf(f, "%d", (int32_t)b);
@@ -1140,8 +1098,7 @@ dyn_elem_to_file(FILE *f, int k, uint64_t b) {
     }
 }
 
-void
-dyn_print_v(int k, uint64_t b) {
+void dyn_print_v(int k, uint64_t b) {
     if (k == DYN_NONE) {
         printf("0\n");
         return;
@@ -1150,8 +1107,7 @@ dyn_print_v(int k, uint64_t b) {
     printf("\n");
 }
 
-char *
-dyn_str_v(int k, uint64_t b) {
+char *dyn_str_v(int k, uint64_t b) {
     char tmp[256];
     if (k == DYN_NONE) {
         return cpyte_strdup("0");
@@ -1191,17 +1147,28 @@ dyn_str_v(int k, uint64_t b) {
 }
 
 enum {
-    DYNOP_ADD = 0, DYNOP_SUB = 1, DYNOP_MUL = 2, DYNOP_DIV = 3, DYNOP_MOD = 4,
-    DYNOP_EQ = 5, DYNOP_NE = 6, DYNOP_LT = 7, DYNOP_LE = 8, DYNOP_GT = 9,
+    DYNOP_ADD = 0,
+    DYNOP_SUB = 1,
+    DYNOP_MUL = 2,
+    DYNOP_DIV = 3,
+    DYNOP_MOD = 4,
+    DYNOP_EQ = 5,
+    DYNOP_NE = 6,
+    DYNOP_LT = 7,
+    DYNOP_LE = 8,
+    DYNOP_GT = 9,
     DYNOP_GE = 10,
-    DYNOP_NEG = 11, DYNOP_NOT = 12,
-    DYNOP_BAND = 13, DYNOP_BOR = 14, DYNOP_BXOR = 15, DYNOP_SHL = 16,
+    DYNOP_NEG = 11,
+    DYNOP_NOT = 12,
+    DYNOP_BAND = 13,
+    DYNOP_BOR = 14,
+    DYNOP_BXOR = 15,
+    DYNOP_SHL = 16,
     DYNOP_SHR = 17,
     DYNOP_FLOOR_DIV = 18
 };
 
-static double
-dyn_to_double(int k, uint64_t b) {
+static double dyn_to_double(int k, uint64_t b) {
     switch (k) {
     case DYN_DOUBLE: {
         return uint64_to_double(b);
@@ -1213,24 +1180,39 @@ dyn_to_double(int k, uint64_t b) {
     }
 }
 
-void
-dyn_op(DynValue *out, int op, int k1, uint64_t b1, int k2, uint64_t b2) {
+void dyn_op(DynValue *out, int op, int k1, uint64_t b1, int k2, uint64_t b2) {
     if (op >= DYNOP_EQ && op <= DYNOP_GE) {
         int r;
         if (k1 == DYN_STR && k2 == DYN_STR) {
             int c = strcmp((const char *)(uintptr_t)b1, (const char *)(uintptr_t)b2);
             switch (op) {
-            case DYNOP_EQ: r = c == 0; break;
-            case DYNOP_NE: r = c != 0; break;
-            case DYNOP_LT: r = c < 0; break;
-            case DYNOP_LE: r = c <= 0; break;
-            case DYNOP_GT: r = c > 0; break;
-            default:       r = c >= 0; break;
+            case DYNOP_EQ:
+                r = c == 0;
+                break;
+            case DYNOP_NE:
+                r = c != 0;
+                break;
+            case DYNOP_LT:
+                r = c < 0;
+                break;
+            case DYNOP_LE:
+                r = c <= 0;
+                break;
+            case DYNOP_GT:
+                r = c > 0;
+                break;
+            default:
+                r = c >= 0;
+                break;
             }
         } else if (k1 == k2 && (k1 == DYN_PTR || k1 == DYN_LIST)) {
             switch (op) {
-            case DYNOP_EQ: r = b1 == b2; break;
-            case DYNOP_NE: r = b1 != b2; break;
+            case DYNOP_EQ:
+                r = b1 == b2;
+                break;
+            case DYNOP_NE:
+                r = b1 != b2;
+                break;
             default:
                 fprintf(stderr, "dynamic ordering comparison not supported for kind %d\n", k1);
                 abort();
@@ -1239,44 +1221,82 @@ dyn_op(DynValue *out, int op, int k1, uint64_t b1, int k2, uint64_t b2) {
             if (k1 == DYN_DOUBLE || k2 == DYN_DOUBLE) {
                 double a = dyn_to_double(k1, b1), c = dyn_to_double(k2, b2);
                 switch (op) {
-                case DYNOP_EQ: r = a == c; break;
-                case DYNOP_NE: r = a != c; break;
-                case DYNOP_LT: r = a < c; break;
-                case DYNOP_LE: r = a <= c; break;
-                case DYNOP_GT: r = a > c; break;
-                default:       r = a >= c; break;
+                case DYNOP_EQ:
+                    r = a == c;
+                    break;
+                case DYNOP_NE:
+                    r = a != c;
+                    break;
+                case DYNOP_LT:
+                    r = a < c;
+                    break;
+                case DYNOP_LE:
+                    r = a <= c;
+                    break;
+                case DYNOP_GT:
+                    r = a > c;
+                    break;
+                default:
+                    r = a >= c;
+                    break;
                 }
             } else if (k1 == DYN_UINT64 && k2 == DYN_UINT64) {
                 uint64_t a = b1, c = b2;
                 switch (op) {
-                case DYNOP_EQ: r = a == c; break;
-                case DYNOP_NE: r = a != c; break;
-                case DYNOP_LT: r = a < c; break;
-                case DYNOP_LE: r = a <= c; break;
-                case DYNOP_GT: r = a > c; break;
-                default:       r = a >= c; break;
+                case DYNOP_EQ:
+                    r = a == c;
+                    break;
+                case DYNOP_NE:
+                    r = a != c;
+                    break;
+                case DYNOP_LT:
+                    r = a < c;
+                    break;
+                case DYNOP_LE:
+                    r = a <= c;
+                    break;
+                case DYNOP_GT:
+                    r = a > c;
+                    break;
+                default:
+                    r = a >= c;
+                    break;
                 }
             } else {
                 int64_t a = (int64_t)b1, c = (int64_t)b2;
                 switch (op) {
-                case DYNOP_EQ: r = a == c; break;
-                case DYNOP_NE: r = a != c; break;
-                case DYNOP_LT: r = a < c; break;
-                case DYNOP_LE: r = a <= c; break;
-                case DYNOP_GT: r = a > c; break;
-                default:       r = a >= c; break;
+                case DYNOP_EQ:
+                    r = a == c;
+                    break;
+                case DYNOP_NE:
+                    r = a != c;
+                    break;
+                case DYNOP_LT:
+                    r = a < c;
+                    break;
+                case DYNOP_LE:
+                    r = a <= c;
+                    break;
+                case DYNOP_GT:
+                    r = a > c;
+                    break;
+                default:
+                    r = a >= c;
+                    break;
                 }
             }
         } else if (k1 == DYN_NONE && k2 == DYN_NONE) {
             r = (op == DYNOP_EQ) ? 1 : (op == DYNOP_NE) ? 0 : 0;
         } else {
             /* Python: unrelated kinds are unequal; ordering is an error. */
-            if (op == DYNOP_EQ) r = 0;
-            else if (op == DYNOP_NE) r = 1;
+            if (op == DYNOP_EQ)
+                r = 0;
+            else if (op == DYNOP_NE)
+                r = 1;
             else {
                 fprintf(stderr,
-                        "dynamic ordering comparison between incompatible kinds (%d and %d)\n",
-                        k1, k2);
+                        "dynamic ordering comparison between incompatible kinds (%d and %d)\n", k1,
+                        k2);
                 abort();
             }
         }
@@ -1289,13 +1309,27 @@ dyn_op(DynValue *out, int op, int k1, uint64_t b1, int k2, uint64_t b2) {
         if (k1 == DYN_DOUBLE || k2 == DYN_DOUBLE) {
             double a = dyn_to_double(k1, b1), c = dyn_to_double(k2, b2), r;
             switch (op) {
-            case DYNOP_ADD: r = a + c; break;
-            case DYNOP_SUB: r = a - c; break;
-            case DYNOP_MUL: r = a * c; break;
-            case DYNOP_DIV: r = a / c; break;
-            case DYNOP_MOD: r = fmod(a, c); break;
-            case DYNOP_FLOOR_DIV: r = floor(a / c); break;
-            default:        r = 0.0; break;
+            case DYNOP_ADD:
+                r = a + c;
+                break;
+            case DYNOP_SUB:
+                r = a - c;
+                break;
+            case DYNOP_MUL:
+                r = a * c;
+                break;
+            case DYNOP_DIV:
+                r = a / c;
+                break;
+            case DYNOP_MOD:
+                r = fmod(a, c);
+                break;
+            case DYNOP_FLOOR_DIV:
+                r = floor(a / c);
+                break;
+            default:
+                r = 0.0;
+                break;
             }
             out->kind = DYN_DOUBLE;
             out->data = double_to_uint64(r);
@@ -1304,18 +1338,42 @@ dyn_op(DynValue *out, int op, int k1, uint64_t b1, int k2, uint64_t b2) {
         if (k1 == DYN_UINT64 && k2 == DYN_UINT64) {
             uint64_t a = b1, c = b2, r = 0;
             switch (op) {
-            case DYNOP_ADD: r = a + c; break;
-            case DYNOP_SUB: r = a - c; break;
-            case DYNOP_MUL: r = a * c; break;
-            case DYNOP_DIV: r = a / c; break;
-            case DYNOP_MOD: r = a % c; break;
-            case DYNOP_FLOOR_DIV: r = a / c; break;
-            case DYNOP_BAND: r = a & c; break;
-            case DYNOP_BOR:  r = a | c; break;
-            case DYNOP_BXOR: r = a ^ c; break;
-            case DYNOP_SHL: r = a << (c > 63 ? 63 : c); break;
-            case DYNOP_SHR: r = a >> (c > 63 ? 63 : c); break;
-            default:         r = 0; break;
+            case DYNOP_ADD:
+                r = a + c;
+                break;
+            case DYNOP_SUB:
+                r = a - c;
+                break;
+            case DYNOP_MUL:
+                r = a * c;
+                break;
+            case DYNOP_DIV:
+                r = a / c;
+                break;
+            case DYNOP_MOD:
+                r = a % c;
+                break;
+            case DYNOP_FLOOR_DIV:
+                r = a / c;
+                break;
+            case DYNOP_BAND:
+                r = a & c;
+                break;
+            case DYNOP_BOR:
+                r = a | c;
+                break;
+            case DYNOP_BXOR:
+                r = a ^ c;
+                break;
+            case DYNOP_SHL:
+                r = a << (c > 63 ? 63 : c);
+                break;
+            case DYNOP_SHR:
+                r = a >> (c > 63 ? 63 : c);
+                break;
+            default:
+                r = 0;
+                break;
             }
             out->kind = DYN_UINT64;
             out->data = r;
@@ -1323,29 +1381,46 @@ dyn_op(DynValue *out, int op, int k1, uint64_t b1, int k2, uint64_t b2) {
         }
         int64_t a = (int64_t)b1, c = (int64_t)b2, r = 0;
         switch (op) {
-        case DYNOP_ADD: r = a + c; break;
-        case DYNOP_SUB: r = a - c; break;
-        case DYNOP_MUL: r = a * c; break;
-        case DYNOP_DIV: r = a / c; break;
-        case DYNOP_MOD: r = a % c; break;
+        case DYNOP_ADD:
+            r = a + c;
+            break;
+        case DYNOP_SUB:
+            r = a - c;
+            break;
+        case DYNOP_MUL:
+            r = a * c;
+            break;
+        case DYNOP_DIV:
+            r = a / c;
+            break;
+        case DYNOP_MOD:
+            r = a % c;
+            break;
         case DYNOP_FLOOR_DIV:
             r = a / c;
-            if ((a % c != 0) && ((a < 0) != (c < 0))) r -= 1;
+            if ((a % c != 0) && ((a < 0) != (c < 0)))
+                r -= 1;
             break;
-        case DYNOP_BAND: r = a & c; break;
-        case DYNOP_BOR:  r = a | c; break;
-        case DYNOP_BXOR: r = a ^ c; break;
+        case DYNOP_BAND:
+            r = a & c;
+            break;
+        case DYNOP_BOR:
+            r = a | c;
+            break;
+        case DYNOP_BXOR:
+            r = a ^ c;
+            break;
         case DYNOP_SHL:
-            c = k2 == DYN_UINT64 ? (b2 > 63 ? 63 : (int64_t)b2)
-                                 : (c < 0 ? 0 : (c > 63 ? 63 : c));
+            c = k2 == DYN_UINT64 ? (b2 > 63 ? 63 : (int64_t)b2) : (c < 0 ? 0 : (c > 63 ? 63 : c));
             r = (int64_t)((uint64_t)a << (uint64_t)c);
             break;
         case DYNOP_SHR:
-            c = k2 == DYN_UINT64 ? (b2 > 63 ? 63 : (int64_t)b2)
-                                 : (c < 0 ? 0 : (c > 63 ? 63 : c));
+            c = k2 == DYN_UINT64 ? (b2 > 63 ? 63 : (int64_t)b2) : (c < 0 ? 0 : (c > 63 ? 63 : c));
             r = a >> c;
             break;
-        default:         r = 0; break;
+        default:
+            r = 0;
+            break;
         }
         out->kind = DYN_INT64;
         out->data = (uint64_t)r;
@@ -1362,19 +1437,17 @@ dyn_op(DynValue *out, int op, int k1, uint64_t b1, int k2, uint64_t b2) {
             return;
         }
         memcpy(buf, a, al);
-        memcpy(buf + al, c, cl + 1);  // Include null terminator in second memcpy
+        memcpy(buf + al, c, cl + 1); // Include null terminator in second memcpy
         out->kind = DYN_STR;
         out->data = (uint64_t)(uintptr_t)buf;
         return;
     }
 
-    fprintf(stderr, "dynamic operator %d not supported for kinds %d and %d\n",
-            op, k1, k2);
+    fprintf(stderr, "dynamic operator %d not supported for kinds %d and %d\n", op, k1, k2);
     abort();
 }
 
-void
-dyn_op1(DynValue *out, int op, int k1, uint64_t b1) {
+void dyn_op1(DynValue *out, int op, int k1, uint64_t b1) {
     if (op == DYNOP_NOT) {
         out->kind = DYN_BOOL;
         out->data = (uint64_t)(dyn_truthy_v(k1, b1) == 0);
@@ -1398,8 +1471,7 @@ dyn_op1(DynValue *out, int op, int k1, uint64_t b1) {
     abort();
 }
 
-DynValue *
-dyn_list_get(uint64_t list_bits, int64_t idx) {
+DynValue *dyn_list_get(uint64_t list_bits, int64_t idx) {
     DynValue *arr = (DynValue *)(uintptr_t)list_bits;
     if (arr == NULL) {
         fprintf(stderr, "indexing NULL dynamic list\n");
@@ -1407,8 +1479,8 @@ dyn_list_get(uint64_t list_bits, int64_t idx) {
     }
     int64_t n = cpyte_array_len(arr);
     if (idx < 0 || idx >= n) {
-        fprintf(stderr, "dynamic list index %lld out of range (length %lld)\n",
-                (long long)idx, (long long)n);
+        fprintf(stderr, "dynamic list index %lld out of range (length %lld)\n", (long long)idx,
+                (long long)n);
         abort();
     }
     return &arr[idx];
@@ -1418,8 +1490,7 @@ dyn_list_get(uint64_t list_bits, int64_t idx) {
  * repeated `n` times (e.g. `[false] * 4`). Uses the same element semantics as
  * a regular list literal (shared DynValue entries). Registered with the
  * array-length header so for-in / cpyte_array_len work. */
-DynValue *
-dyn_list_repeat(uint64_t list_bits, int64_t n) {
+DynValue *dyn_list_repeat(uint64_t list_bits, int64_t n) {
     DynValue *src = (DynValue *)(uintptr_t)list_bits;
     if (src == NULL) {
         fprintf(stderr, "repeating NULL dynamic list\n");
@@ -1439,8 +1510,7 @@ dyn_list_repeat(uint64_t list_bits, int64_t n) {
         fprintf(stderr, "dynamic list repeat: allocation too large\n");
         abort();
     }
-    DynValue *arr = (DynValue *)cpyte_array_alloc(
-        sizeof(DynValue), total > 0 ? (size_t)total : 1);
+    DynValue *arr = (DynValue *)cpyte_array_alloc(sizeof(DynValue), total > 0 ? (size_t)total : 1);
     if (arr == NULL) {
         fprintf(stderr, "dynamic list repeat: allocation failed\n");
         abort();
@@ -1468,8 +1538,7 @@ dyn_list_repeat(uint64_t list_bits, int64_t n) {
 /* dyn_list_contains(list, kind, bits): Python-style `elem in list` for a
  * dynamic[] list. Equality semantics match the dyn_op dispatcher, so ints,
  * bools, doubles, strings and pointers compare the way == would. */
-int
-dyn_list_contains(uint64_t list_bits, int want_kind, uint64_t want_bits) {
+int dyn_list_contains(uint64_t list_bits, int want_kind, uint64_t want_bits) {
     DynValue *arr = (DynValue *)(uintptr_t)list_bits;
     if (arr == NULL)
         return 0;
@@ -1483,8 +1552,7 @@ dyn_list_contains(uint64_t list_bits, int want_kind, uint64_t want_bits) {
     return 0;
 }
 
-static const char *
-cpyte_find_separator(const char *text, const char *sep, size_t sep_len) {
+static const char *cpyte_find_separator(const char *text, const char *sep, size_t sep_len) {
     /* strchr is materially cheaper than strstr for the common one-byte
      * separator case; both implementations remain native libc operations. */
     return sep_len == 1 ? strchr(text, sep[0]) : strstr(text, sep);
@@ -1494,8 +1562,7 @@ cpyte_find_separator(const char *text, const char *sep, size_t sep_len) {
  * The first pass counts parts so the result array is allocated at its exact
  * size.  The second pass copies each part with memcpy; no Python-side or
  * grow-and-shrink bookkeeping is involved. */
-DynValue *
-str_split(const char *str, const char *sep) {
+DynValue *str_split(const char *str, const char *sep) {
     if (str == NULL) {
         fprintf(stderr, "split: NULL string argument\n");
         abort();
@@ -1545,7 +1612,8 @@ str_split(const char *str, const char *sep) {
         arr[idx].kind = DYN_STR;
         arr[idx].data = (uint64_t)(uintptr_t)part;
         idx++;
-        if (hit == NULL) break;
+        if (hit == NULL)
+            break;
         start = hit + sep_len;
     }
     return arr;
@@ -1553,8 +1621,7 @@ str_split(const char *str, const char *sep) {
 
 /* Shell glob matching: `*` (any run), `?` (single char) and `[...]` /
  * `[!...]` char classes (with `a-z` ranges). Case-sensitive, no allocation. */
-int
-glob_match(const char *pat, const char *str) {
+int glob_match(const char *pat, const char *str) {
     const char *star = NULL;
     const char *ss = NULL;
     while (*str != '\0') {
@@ -1627,32 +1694,33 @@ glob_match(const char *pat, const char *str) {
     return *pat == '\0';
 }
 
-
 // Efficient concatenation for growing strings with small constant appends
 // Used by compiler optimization for patterns like s = s + "const"
-char *
-str_concat_grow_const(const char *left, const char *right, size_t right_len, size_t *left_len_out) {
+char *str_concat_grow_const(const char *left, const char *right, size_t right_len,
+                            size_t *left_len_out) {
     size_t left_len = strlen(left);
     size_t total_len = left_len + right_len;
     char *result = malloc(total_len + 1);
-    if (!result) return NULL;
+    if (!result)
+        return NULL;
     // Use memcpy for both parts
     memcpy(result, left, left_len);
     memcpy(result + left_len, right, right_len);
     result[total_len] = '\0';
-    if (left_len_out) *left_len_out = left_len;
+    if (left_len_out)
+        *left_len_out = left_len;
     return result;
 }
 
 // Optimized version using realloc when left buffer might be extended
 // But we need to track - better to just use this for now and also optimize allocation
 
-
-char *
-str_concat_const_both(const char *left, const char *right, size_t left_len, size_t right_len) {
+char *str_concat_const_both(const char *left, const char *right, size_t left_len,
+                            size_t right_len) {
     size_t total_len = left_len + right_len;
     char *result = malloc(total_len + 1);
-    if (!result) return NULL;
+    if (!result)
+        return NULL;
     memcpy(result, left, left_len);
     memcpy(result + left_len, right, right_len);
     result[total_len] = '\0';
@@ -1668,11 +1736,11 @@ typedef struct {
     uint32_t flags;
 } cpy_strbuf_t;
 
-char *
-cpy_str_grow(char *s, const char *suffix, size_t suffix_len) {
-    if (!suffix) suffix = "";
-    if (s && ((cpy_strbuf_t*)s - 1)->magic == CPY_STRBUF_MAGIC) {
-        cpy_strbuf_t *buf = ((cpy_strbuf_t*)s - 1);
+char *cpy_str_grow(char *s, const char *suffix, size_t suffix_len) {
+    if (!suffix)
+        suffix = "";
+    if (s && ((cpy_strbuf_t *)s - 1)->magic == CPY_STRBUF_MAGIC) {
+        cpy_strbuf_t *buf = ((cpy_strbuf_t *)s - 1);
         size_t need = (size_t)buf->length + suffix_len + 1;
         if (need <= (size_t)buf->capacity) {
             memcpy(s + buf->length, suffix, suffix_len);
@@ -1681,11 +1749,13 @@ cpy_str_grow(char *s, const char *suffix, size_t suffix_len) {
             return s;
         }
         size_t new_cap = (size_t)buf->capacity * 2;
-        if (new_cap < need + 64) new_cap = need + 64;
-        cpy_strbuf_t *new_buf = (cpy_strbuf_t*)realloc(buf, sizeof(cpy_strbuf_t) + new_cap);
-        if (!new_buf) return s;
+        if (new_cap < need + 64)
+            new_cap = need + 64;
+        cpy_strbuf_t *new_buf = (cpy_strbuf_t *)realloc(buf, sizeof(cpy_strbuf_t) + new_cap);
+        if (!new_buf)
+            return s;
         new_buf->capacity = (uint32_t)new_cap;
-        char *new_s = (char*)(new_buf + 1);
+        char *new_s = (char *)(new_buf + 1);
         memcpy(new_s + new_buf->length, suffix, suffix_len);
         new_buf->length += (uint32_t)suffix_len;
         new_s[new_buf->length] = ' ';
@@ -1693,16 +1763,20 @@ cpy_str_grow(char *s, const char *suffix, size_t suffix_len) {
     }
     size_t left_len = s ? strlen(s) : 0;
     size_t cap = left_len + suffix_len + 64;
-    if (cap < 128) cap = 128;
-    cpy_strbuf_t *buf = (cpy_strbuf_t*)malloc(sizeof(cpy_strbuf_t) + cap);
-    if (!buf) return s;
+    if (cap < 128)
+        cap = 128;
+    cpy_strbuf_t *buf = (cpy_strbuf_t *)malloc(sizeof(cpy_strbuf_t) + cap);
+    if (!buf)
+        return s;
     buf->magic = CPY_STRBUF_MAGIC;
     buf->capacity = (uint32_t)cap;
     buf->length = (uint32_t)(left_len + suffix_len);
     buf->flags = 0;
-    char *new_s = (char*)(buf + 1);
-    if (left_len > 0) memcpy(new_s, s, left_len);
-    if (suffix_len > 0) memcpy(new_s + left_len, suffix, suffix_len);
+    char *new_s = (char *)(buf + 1);
+    if (left_len > 0)
+        memcpy(new_s, s, left_len);
+    if (suffix_len > 0)
+        memcpy(new_s + left_len, suffix, suffix_len);
     new_s[buf->length] = ' ';
     return new_s;
 }

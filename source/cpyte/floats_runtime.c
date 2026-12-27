@@ -16,7 +16,7 @@ typedef struct Cpy_Frac {
     BigInt denominator;
 } Frac;
 
-static Frac* cpy_frac_from_owned(BigInt numerator, BigInt denominator) {
+static Frac *cpy_frac_from_owned(BigInt numerator, BigInt denominator) {
     if (numerator == NULL || denominator == NULL) {
         bigint_free(numerator);
         bigint_free(denominator);
@@ -95,7 +95,7 @@ static Frac* cpy_frac_from_owned(BigInt numerator, BigInt denominator) {
     return frac;
 }
 
-Frac* cpy_frac_new(BigInt numerator, BigInt denominator) {
+Frac *cpy_frac_new(BigInt numerator, BigInt denominator) {
     if (numerator == NULL || denominator == NULL) {
         return NULL;
     }
@@ -104,9 +104,8 @@ Frac* cpy_frac_new(BigInt numerator, BigInt denominator) {
     return cpy_frac_from_owned(numerator_copy, denominator_copy);
 }
 
-Frac* cpy_frac_from_ints(int64_t numerator, int64_t denominator) {
-    return cpy_frac_from_owned(
-        bigint_from_int(numerator), bigint_from_int(denominator));
+Frac *cpy_frac_from_ints(int64_t numerator, int64_t denominator) {
+    return cpy_frac_from_owned(bigint_from_int(numerator), bigint_from_int(denominator));
 }
 
 void cpy_frac_free(Frac *frac) {
@@ -118,7 +117,7 @@ void cpy_frac_free(Frac *frac) {
     free(frac);
 }
 
-Frac* cpy_frac_add(const Frac *left, const Frac *right) {
+Frac *cpy_frac_add(const Frac *left, const Frac *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
@@ -145,7 +144,7 @@ Frac* cpy_frac_add(const Frac *left, const Frac *right) {
     return cpy_frac_from_owned(numerator, denominator);
 }
 
-Frac* cpy_frac_sub(const Frac *left, const Frac *right) {
+Frac *cpy_frac_sub(const Frac *left, const Frac *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
@@ -172,7 +171,7 @@ Frac* cpy_frac_sub(const Frac *left, const Frac *right) {
     return cpy_frac_from_owned(numerator, denominator);
 }
 
-Frac* cpy_frac_mul(const Frac *left, const Frac *right) {
+Frac *cpy_frac_mul(const Frac *left, const Frac *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
@@ -188,7 +187,7 @@ Frac* cpy_frac_mul(const Frac *left, const Frac *right) {
     return cpy_frac_from_owned(numerator, denominator);
 }
 
-Frac* cpy_frac_div(const Frac *left, const Frac *right) {
+Frac *cpy_frac_div(const Frac *left, const Frac *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
@@ -204,12 +203,11 @@ Frac* cpy_frac_div(const Frac *left, const Frac *right) {
     return cpy_frac_from_owned(numerator, denominator);
 }
 
-Frac* cpy_frac_neg(const Frac *value) {
+Frac *cpy_frac_neg(const Frac *value) {
     if (value == NULL) {
         return NULL;
     }
-    return cpy_frac_from_owned(
-        bigint_neg(value->numerator), bigint_copy(value->denominator));
+    return cpy_frac_from_owned(bigint_neg(value->numerator), bigint_copy(value->denominator));
 }
 
 int cpy_frac_cmp(const Frac *left, const Frac *right, int *comparison) {
@@ -235,7 +233,7 @@ int cpy_frac_cmp(const Frac *left, const Frac *right, int *comparison) {
     return 1;
 }
 
-char* cpy_frac_to_str(const Frac *frac) {
+char *cpy_frac_to_str(const Frac *frac) {
     if (frac == NULL) {
         return NULL;
     }
@@ -249,8 +247,7 @@ char* cpy_frac_to_str(const Frac *frac) {
 
     size_t numerator_size = strlen(numerator);
     size_t denominator_size = strlen(denominator);
-    if (denominator_size > SIZE_MAX - 2 ||
-            numerator_size > SIZE_MAX - denominator_size - 2) {
+    if (denominator_size > SIZE_MAX - 2 || numerator_size > SIZE_MAX - denominator_size - 2) {
         free(numerator);
         free(denominator);
         return NULL;
@@ -275,7 +272,7 @@ void cpy_frac_print(const Frac *frac) {
     free(text);
 }
 
-Float* cpy_create_float(long precision) {
+Float *cpy_create_float(long precision) {
     if (precision < MPFR_PREC_MIN || precision > MPFR_PREC_MAX) {
         return NULL;
     }
@@ -290,14 +287,11 @@ Float* cpy_create_float(long precision) {
     return new_float;
 }
 
-static mpfr_prec_t cpy_float_result_precision(
-        const Float *left, const Float *right) {
-    return left->precision > right->precision
-        ? left->precision
-        : right->precision;
+static mpfr_prec_t cpy_float_result_precision(const Float *left, const Float *right) {
+    return left->precision > right->precision ? left->precision : right->precision;
 }
 
-Float* cpy_float_from_string(const char *value, long precision) {
+Float *cpy_float_from_string(const char *value, long precision) {
     if (value == NULL) {
         return NULL;
     }
@@ -314,7 +308,7 @@ Float* cpy_float_from_string(const char *value, long precision) {
     return result;
 }
 
-Float* cpy_float_from_int(int64_t value, long precision) {
+Float *cpy_float_from_int(int64_t value, long precision) {
     Float *result = cpy_create_float(precision);
     if (result != NULL) {
         mpfr_set_sj(result->value, value, MPFR_RNDN);
@@ -322,7 +316,7 @@ Float* cpy_float_from_int(int64_t value, long precision) {
     return result;
 }
 
-Float* cpy_float_from_double(double value, long precision) {
+Float *cpy_float_from_double(double value, long precision) {
     Float *result = cpy_create_float(precision);
     if (result != NULL) {
         mpfr_set_d(result->value, value, MPFR_RNDN);
@@ -330,79 +324,73 @@ Float* cpy_float_from_double(double value, long precision) {
     return result;
 }
 
-Float* cpy_float_add(const Float *left, const Float *right) {
+Float *cpy_float_add(const Float *left, const Float *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
-    Float *result = cpy_create_float(
-        cpy_float_result_precision(left, right));
+    Float *result = cpy_create_float(cpy_float_result_precision(left, right));
     if (result != NULL) {
         mpfr_add(result->value, left->value, right->value, MPFR_RNDN);
     }
     return result;
 }
 
-Float* cpy_float_sub(const Float *left, const Float *right) {
+Float *cpy_float_sub(const Float *left, const Float *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
-    Float *result = cpy_create_float(
-        cpy_float_result_precision(left, right));
+    Float *result = cpy_create_float(cpy_float_result_precision(left, right));
     if (result != NULL) {
         mpfr_sub(result->value, left->value, right->value, MPFR_RNDN);
     }
     return result;
 }
 
-Float* cpy_float_mul(const Float *left, const Float *right) {
+Float *cpy_float_mul(const Float *left, const Float *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
-    Float *result = cpy_create_float(
-        cpy_float_result_precision(left, right));
+    Float *result = cpy_create_float(cpy_float_result_precision(left, right));
     if (result != NULL) {
         mpfr_mul(result->value, left->value, right->value, MPFR_RNDN);
     }
     return result;
 }
 
-Float* cpy_float_div(const Float *left, const Float *right) {
+Float *cpy_float_div(const Float *left, const Float *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
-    Float *result = cpy_create_float(
-        cpy_float_result_precision(left, right));
+    Float *result = cpy_create_float(cpy_float_result_precision(left, right));
     if (result != NULL) {
         mpfr_div(result->value, left->value, right->value, MPFR_RNDN);
     }
     return result;
 }
 
-Float* cpy_float_mod(const Float *left, const Float *right) {
+Float *cpy_float_mod(const Float *left, const Float *right) {
     if (left == NULL || right == NULL) {
         return NULL;
     }
-    Float *result = cpy_create_float(
-        cpy_float_result_precision(left, right));
+    Float *result = cpy_create_float(cpy_float_result_precision(left, right));
     if (result != NULL) {
         mpfr_fmod(result->value, left->value, right->value, MPFR_RNDN);
     }
     return result;
 }
 
-Float* cpy_float_pow(const Float *base, const Float *exponent) {
+Float *cpy_float_pow(const Float *base, const Float *exponent) {
     if (base == NULL || exponent == NULL) {
         return NULL;
     }
-    Float *result = cpy_create_float(
-        cpy_float_result_precision(base, exponent));
+    Float *result = cpy_create_float(cpy_float_result_precision(base, exponent));
     if (result != NULL) {
         mpfr_pow(result->value, base->value, exponent->value, MPFR_RNDN);
     }
     return result;
 }
 
-Float* cpy_float_neg(const Float *value) {
+Float *cpy_float_neg(const Float *value) {
     if (value == NULL) {
         return NULL;
     }
@@ -413,7 +401,7 @@ Float* cpy_float_neg(const Float *value) {
     return result;
 }
 
-Float* cpy_float_abs(const Float *value) {
+Float *cpy_float_abs(const Float *value) {
     if (value == NULL) {
         return NULL;
     }
@@ -424,7 +412,7 @@ Float* cpy_float_abs(const Float *value) {
     return result;
 }
 
-Float* cpy_float_sqrt(const Float *value) {
+Float *cpy_float_sqrt(const Float *value) {
     if (value == NULL) {
         return NULL;
     }
@@ -435,7 +423,7 @@ Float* cpy_float_sqrt(const Float *value) {
     return result;
 }
 
-static Float* cpy_float_round_integral(const Float *value, int operation) {
+static Float *cpy_float_round_integral(const Float *value, int operation) {
     if (value == NULL) {
         return NULL;
     }
@@ -444,30 +432,24 @@ static Float* cpy_float_round_integral(const Float *value, int operation) {
         return NULL;
     }
     switch (operation) {
-        case 0:
-            mpfr_floor(result->value, value->value);
-            break;
-        case 1:
-            mpfr_ceil(result->value, value->value);
-            break;
-        default:
-            mpfr_trunc(result->value, value->value);
-            break;
+    case 0:
+        mpfr_floor(result->value, value->value);
+        break;
+    case 1:
+        mpfr_ceil(result->value, value->value);
+        break;
+    default:
+        mpfr_trunc(result->value, value->value);
+        break;
     }
     return result;
 }
 
-Float* cpy_float_floor(const Float *value) {
-    return cpy_float_round_integral(value, 0);
-}
+Float *cpy_float_floor(const Float *value) { return cpy_float_round_integral(value, 0); }
 
-Float* cpy_float_ceil(const Float *value) {
-    return cpy_float_round_integral(value, 1);
-}
+Float *cpy_float_ceil(const Float *value) { return cpy_float_round_integral(value, 1); }
 
-Float* cpy_float_trunc(const Float *value) {
-    return cpy_float_round_integral(value, 2);
-}
+Float *cpy_float_trunc(const Float *value) { return cpy_float_round_integral(value, 2); }
 
 int cpy_float_cmp(const Float *left, const Float *right) {
     if (left == NULL || right == NULL) {
@@ -481,7 +463,10 @@ int cpy_float_cmp(const Float *left, const Float *right) {
 }
 
 static inline double cpy__nan_f64(void) {
-    union { uint64_t u; double d; } v;
+    union {
+        uint64_t u;
+        double d;
+    } v;
     v.u = 0x7FF8000000000000ULL;
     return v.d;
 }
@@ -490,7 +475,7 @@ double cpy_float_to_double(const Float *value) {
     return value == NULL ? cpy__nan_f64() : mpfr_get_d(value->value, MPFR_RNDN);
 }
 
-char* cpy_float_to_string(const Float *value, int significant_digits) {
+char *cpy_float_to_string(const Float *value, int significant_digits) {
     if (value == NULL || significant_digits < 0) {
         return NULL;
     }
@@ -499,8 +484,7 @@ char* cpy_float_to_string(const Float *value, int significant_digits) {
     if (significant_digits == 0) {
         result = mpfr_asprintf(&text, "%Rg", value->value);
     } else {
-        result = mpfr_asprintf(
-            &text, "%.*Rg", significant_digits, value->value);
+        result = mpfr_asprintf(&text, "%.*Rg", significant_digits, value->value);
     }
     if (result < 0 || text == NULL) {
         if (text != NULL) {
@@ -522,17 +506,11 @@ char* cpy_float_to_string(const Float *value, int significant_digits) {
     return copy;
 }
 
-int cpy_float_is_nan(const Float *value) {
-    return value != NULL && mpfr_nan_p(value->value);
-}
+int cpy_float_is_nan(const Float *value) { return value != NULL && mpfr_nan_p(value->value); }
 
-int cpy_float_is_infinite(const Float *value) {
-    return value != NULL && mpfr_inf_p(value->value);
-}
+int cpy_float_is_infinite(const Float *value) { return value != NULL && mpfr_inf_p(value->value); }
 
-int cpy_float_is_zero(const Float *value) {
-    return value != NULL && mpfr_zero_p(value->value);
-}
+int cpy_float_is_zero(const Float *value) { return value != NULL && mpfr_zero_p(value->value); }
 
 void cpy_destroy_float(Float *value) {
     if (value == NULL) {
@@ -542,7 +520,7 @@ void cpy_destroy_float(Float *value) {
     free(value);
 }
 
-Frac* cpy_float_tofrac(const Float *value) {
+Frac *cpy_float_tofrac(const Float *value) {
     if (value == NULL || mpfr_inf_p(value->value) || mpfr_nan_p(value->value)) {
         return NULL;
     }
@@ -574,7 +552,7 @@ Frac* cpy_float_tofrac(const Float *value) {
     return cpy_frac_from_owned(bignumerator, bigdenominator);
 }
 
-Float* cpy_frac_tofloat(const Frac *value, long precision) {
+Float *cpy_frac_tofloat(const Frac *value, long precision) {
     if (value == NULL) {
         return NULL;
     }

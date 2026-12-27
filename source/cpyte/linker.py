@@ -251,7 +251,11 @@ class Linker:
                 eh=eh,
                 extra_flags=extra_flags,
             )
-            if cache_path and os.path.isfile(cache_path) and os.path.getsize(cache_path):
+            if (
+                cache_path
+                and os.path.isfile(cache_path)
+                and os.path.getsize(cache_path)
+            ):
                 try:
                     shutil.copyfile(cache_path, output)
                     return output
@@ -281,9 +285,7 @@ class Linker:
             self._store_cached_object(cache_path, output)
         return output
 
-    def _object_cache_path(
-        self, src, opt_level, opt_size, debug, pic, eh, extra_flags
-    ):
+    def _object_cache_path(self, src, opt_level, opt_size, debug, pic, eh, extra_flags):
         """Return a content-addressed path for a compiled object, or None.
 
         The key covers everything that affects the emitted object: the source

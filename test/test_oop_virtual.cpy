@@ -44,16 +44,16 @@ public def main() -> int:
     print(r.speak())
     print(p.sum())
     print(p3.sum())
-    Animal* a = (Animal*)new Dog(7)
+    Animal* a = (Animal*)(new Dog(7))
     print(a.speak())
-    Animal* a2 = (Animal*)new Rott(7)
+    Animal* a2 = (Animal*)(new Rott(7))
     print(a2.speak())
-    print(((Animal*)d).eat())
+    print(((Animal*)(d)).eat())
     Point pv
     pv.x = 3
     pv.y = 4
     print(pv.sum())
-    print(get_attr((Animal*)d, "name"))
+    print(get_attr((Animal*)(d), "name"))
     print(has(p3, "x"))
     del p3.x
     print(get_attr(p3, "x"))

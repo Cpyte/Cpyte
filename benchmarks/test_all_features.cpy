@@ -14,13 +14,13 @@ struct Pair<T, U>:
     T first
     U second
 
-public make_point(x: int, y: int) -> Point:
+public def make_point(x: int, y: int) -> Point:
     Point p
     p.x = x
     p.y = y
     return p
 
-public make_list(n: int) -> ListNode*:
+public def make_list(n: int) -> ListNode*:
     ListNode* head
     ListNode* cur
     int i = 0
@@ -37,7 +37,7 @@ public make_list(n: int) -> ListNode*:
         i = i + 1
     return head
 
-public sum_list(head: ListNode*) -> int:
+public def sum_list(head: ListNode*) -> int:
     int total = 0
     ListNode* cur = head
     while cur != 0:
@@ -45,7 +45,7 @@ public sum_list(head: ListNode*) -> int:
         cur = (*cur).next
     return total
 
-public main() -> int:
+public def main() -> int:
     print(1)
     print(2)
     print(3)
@@ -53,13 +53,11 @@ public main() -> int:
     int b = 20
     int c = a + b
     print(c)
-
     print(4)
     Point p1
     p1.x = 3
     p1.y = 7
     print(p1.x + p1.y)
-
     print(5)
     Line line
     line.start.x = 1
@@ -67,23 +65,19 @@ public main() -> int:
     line.end.x = 3
     line.end.y = 4
     print(line.start.x + line.start.y + line.end.x + line.end.y)
-
     print(6)
     Pair<int, int> pair
     pair.first = 100
     pair.second = 200
     print(pair.first + pair.second)
-
     print(7)
     Pair<int, int> p2
     p2.first = 50
     p2.second = 60
     print(p2.first + p2.second)
-
     print(8)
     Point mp = make_point(9, 10)
     print(mp.x + mp.y)
-
     print(9)
     int x = 42
     int* ptr
@@ -92,12 +86,10 @@ public main() -> int:
     *ptr = 99
     print(x)
     print(*ptr)
-
     print(10)
     int** pptr
     pptr = &ptr
     print(**pptr)
-
     print(11)
     int[] arr
     arr = new int[4]
@@ -106,22 +98,18 @@ public main() -> int:
     arr[2] = 3
     arr[3] = 4
     print(arr[0] + arr[1] + arr[2] + arr[3])
-
     print(12)
     str s = "Hello"
     print(s)
     str s2 = " World"
     str s3 = s + s2
     print(s3)
-
     print(13)
     ListNode* list = make_list(5)
     print(sum_list(list))
-
     print(14)
     int sz = sizeof(Point)
     print(sz)
-
     print(15)
     Point[] parr
     parr = new Point[3]
@@ -130,14 +118,12 @@ public main() -> int:
     parr[1].x = 30
     parr[1].y = 40
     print(parr[0].x + parr[0].y + parr[1].x + parr[1].y)
-
     print(16)
     int a0 = 5
     int a1 = 15
     int* ap0 = &a0
     int* ap1 = &a1
     print(*ap0 + *ap1)
-
     print(17)
     print(0)
     return 0

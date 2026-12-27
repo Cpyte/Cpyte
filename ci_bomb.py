@@ -51,6 +51,8 @@ def _output_tail(text: str, head: int = 300, tail: int = 300) -> str:
     if len(text) <= head + tail + 5:
         return text
     return text[:head] + " ... " + text[-tail:]
+
+
 def _check_one(python: str, src: Path) -> tuple[Path, str, float]:
     start = time.monotonic()
     try:

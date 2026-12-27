@@ -1229,7 +1229,9 @@ class SemanticAnalyzer:
                             node.var_type,
                             node,
                         )
-                        if node.var_type == "dynamic" or getattr(node, "dynamic", False):
+                        if node.var_type == "dynamic" or getattr(
+                            node, "dynamic", False
+                        ):
                             sym.dynamic = True
                         self.globals.define(node.name, sym)
                         self._forward_names.add(node.name)
@@ -1241,7 +1243,9 @@ class SemanticAnalyzer:
                             node.var_type,
                             node,
                         )
-                        if node.var_type == "dynamic" or getattr(node, "dynamic", False):
+                        if node.var_type == "dynamic" or getattr(
+                            node, "dynamic", False
+                        ):
                             sym.dynamic = True
                         self.globals.define(node.name, sym)
                         self._forward_names.add(node.name)
@@ -2183,10 +2187,7 @@ class SemanticAnalyzer:
         if isinstance(node, Call):
             callee = node.callee
             if isinstance(callee, Variable):
-                if (
-                    callee.name in ("has", "get_attr")
-                    and getattr(node, "meta", None)
-                ):
+                if callee.name in ("has", "get_attr") and getattr(node, "meta", None):
                     # The builtins stamp `meta` with the resolved object; every
                     # argument is an ordinary expression here.
                     return list(node.args)
@@ -2665,7 +2666,11 @@ class SemanticAnalyzer:
             if self._try_cpm_import(node, module):
                 return
             # Deep std extension (runtime-resolved by package extensions): e.g. std.pkg.sub or @std/pkg/sub
-            if module.startswith("@") and module[1:].startswith("std") and (module[1:].count("/") >= 2 or module[1:].count(".") >= 2):
+            if (
+                module.startswith("@")
+                and module[1:].startswith("std")
+                and (module[1:].count("/") >= 2 or module[1:].count(".") >= 2)
+            ):
                 return
             if not module.startswith("@") and module.startswith("std."):
                 parts = module.split(".")
@@ -4207,9 +4212,8 @@ class SemanticAnalyzer:
                         ("float", "char"),
                         ("double", "char"),
                     ]
-                    ok = (
-                        (val_type, expected) in valid_conversions
-                        or int_coercible(val_type, expected)
+                    ok = (val_type, expected) in valid_conversions or int_coercible(
+                        val_type, expected
                     )
                     ok = ok or (val_type == "int" and expected.endswith("*"))
                     ok = ok or (
@@ -4305,9 +4309,10 @@ class SemanticAnalyzer:
             return False
         if val_type == elem_type:
             return True
-        if int_coercible(val_type, elem_type) or (
-            val_type, elem_type
-        ) in self._ARRAY_APPEND_CONVERSIONS:
+        if (
+            int_coercible(val_type, elem_type)
+            or (val_type, elem_type) in self._ARRAY_APPEND_CONVERSIONS
+        ):
             return True
         if val_type == "int" and elem_type.endswith("*"):
             return True
@@ -4998,37 +5003,42 @@ class SemanticAnalyzer:
                                 field.type_expr == "str"
                                 and (val_type.endswith("*") or val_type == "char")
                             )
-                            ok = ok or int_coercible(val_type, field.type_expr) or (val_type, field.type_expr) in (
-                                ("int", "int64"),
-                                ("int", "uint64"),
-                                ("int", "size_t"),
-                                ("int64", "uint64"),
-                                ("int64", "size_t"),
-                                ("uint64", "int64"),
-                                ("uint64", "size_t"),
-                                ("size_t", "int"),
-                                ("size_t", "int64"),
-                                ("size_t", "uint64"),
-                                ("float", "double"),
-                                ("double", "float"),
-                                ("str", "char"),
-                                ("char", "str"),
-                                # Narrow unsigned words (the widths the ABI
-                                # structs expose, e.g. ScorpionLibInfo).
-                                ("int", "uint8"),
-                                ("int", "uint16"),
-                                ("int", "uint32"),
-                                ("uint8", "int"),
-                                ("uint16", "int"),
-                                ("uint32", "int"),
-                                ("uint8", "uint16"),
-                                ("uint8", "uint32"),
-                                ("uint16", "uint32"),
-                                ("uint32", "uint16"),
-                                ("uint16", "int64"),
-                                ("uint32", "int64"),
-                                ("uint16", "uint64"),
-                                ("uint32", "uint64"),
+                            ok = (
+                                ok
+                                or int_coercible(val_type, field.type_expr)
+                                or (val_type, field.type_expr)
+                                in (
+                                    ("int", "int64"),
+                                    ("int", "uint64"),
+                                    ("int", "size_t"),
+                                    ("int64", "uint64"),
+                                    ("int64", "size_t"),
+                                    ("uint64", "int64"),
+                                    ("uint64", "size_t"),
+                                    ("size_t", "int"),
+                                    ("size_t", "int64"),
+                                    ("size_t", "uint64"),
+                                    ("float", "double"),
+                                    ("double", "float"),
+                                    ("str", "char"),
+                                    ("char", "str"),
+                                    # Narrow unsigned words (the widths the ABI
+                                    # structs expose, e.g. ScorpionLibInfo).
+                                    ("int", "uint8"),
+                                    ("int", "uint16"),
+                                    ("int", "uint32"),
+                                    ("uint8", "int"),
+                                    ("uint16", "int"),
+                                    ("uint32", "int"),
+                                    ("uint8", "uint16"),
+                                    ("uint8", "uint32"),
+                                    ("uint16", "uint32"),
+                                    ("uint32", "uint16"),
+                                    ("uint16", "int64"),
+                                    ("uint32", "int64"),
+                                    ("uint16", "uint64"),
+                                    ("uint32", "uint64"),
+                                )
                             )
                             if not ok:
                                 self.error(

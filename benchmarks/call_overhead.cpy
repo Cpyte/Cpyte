@@ -1,5 +1,4 @@
 #nogc
-
 class Operation:
     def apply(value: int) -> int:
         return value + 1
@@ -8,9 +7,9 @@ class Doubler(Operation):
     def apply(value: int) -> int:
         return value * 2
 
-public main() -> int:
+public def main() -> int:
     Operation* increment_op = new Operation()
-    Operation* double_op = (Operation*)new Doubler()
+    Operation* double_op = (Operation*)(new Doubler())
     Operation* current = increment_op
     int total = 0
     int i = 0

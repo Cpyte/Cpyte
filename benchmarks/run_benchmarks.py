@@ -22,8 +22,9 @@ def discover_benchmarks():
         name[:-4]
         for name in os.listdir(HERE)
         if name.endswith(".cpy")
-        and all(os.path.isfile(os.path.join(HERE, name[:-4] + ext))
-                for ext in (".c", ".py"))
+        and all(
+            os.path.isfile(os.path.join(HERE, name[:-4] + ext)) for ext in (".c", ".py")
+        )
     )
     return names
 
@@ -77,9 +78,15 @@ def compile_benchmark(name, build_dir, use_nogc):
 
 def execute_once(command, cwd, timeout, use_cpu_time=False):
     if use_cpu_time:
-        start_cpu = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime
+        start_cpu = (
+            resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+            + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime
+        )
         output, error = run_process(command, cwd, timeout)
-        end_cpu = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime
+        end_cpu = (
+            resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+            + resource.getrusage(resource.RUSAGE_CHILDREN).ru_stime
+        )
         elapsed_ns = int((end_cpu - start_cpu) * 1_000_000_000)
     else:
         start = time.perf_counter_ns()
@@ -95,15 +102,15 @@ def benchmark_group(commands, cwd, warmups, trials, timeout, use_cpu_time=False)
     }
     for language in results:
         for _ in range(warmups):
-            _, output, error = execute_once(commands[language], cwd, timeout, use_cpu_time)
+            _, output, error = execute_once(
+                commands[language], cwd, timeout, use_cpu_time
+            )
             if error:
                 results[language] = {"error": error}
                 break
             previous = results[language]["output"]
             if previous is not None and previous != output:
-                results[language]["error"] = (
-                    f"output changed between runs: {output!r}"
-                )
+                results[language]["error"] = f"output changed between runs: {output!r}"
                 break
             results[language]["output"] = output
 
@@ -111,7 +118,7 @@ def benchmark_group(commands, cwd, warmups, trials, timeout, use_cpu_time=False)
         active = [lang for lang in results if "error" not in results[lang]]
         if not active:
             break
-        order = active[trial % len(active):] + active[:trial % len(active)]
+        order = active[trial % len(active) :] + active[: trial % len(active)]
         for language in order:
             elapsed, output, error = execute_once(
                 commands[language], cwd, timeout, use_cpu_time
@@ -145,19 +152,38 @@ def format_time(ns):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trials", type=int, default=15,
-                        help="measured runs per language (default: 15)")
-    parser.add_argument("--warmups", type=int, default=3,
-                        help="unmeasured runs per language (default: 3)")
+    parser.add_argument(
+        "--trials",
+        type=int,
+        default=15,
+        help="measured runs per language (default: 15)",
+    )
+    parser.add_argument(
+        "--warmups",
+        type=int,
+        default=3,
+        help="unmeasured runs per language (default: 3)",
+    )
     parser.add_argument("--filter", help="run names containing this substring")
-    parser.add_argument("--timeout", type=float, default=60,
-                        help="per-run timeout in seconds (default: 60)")
-    parser.add_argument("--json", dest="json_path",
-                        help="write raw results to this JSON file")
-    parser.add_argument("--nogc", action="store_true",
-                        help="compile Cpyte with --nogc flag for manual memory mode")
-    parser.add_argument("--cpu-time", action="store_true",
-                        help="measure CPU time instead of wall time (more accurate, Unix only)")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=60,
+        help="per-run timeout in seconds (default: 60)",
+    )
+    parser.add_argument(
+        "--json", dest="json_path", help="write raw results to this JSON file"
+    )
+    parser.add_argument(
+        "--nogc",
+        action="store_true",
+        help="compile Cpyte with --nogc flag for manual memory mode",
+    )
+    parser.add_argument(
+        "--cpu-time",
+        action="store_true",
+        help="measure CPU time instead of wall time (more accurate, Unix only)",
+    )
     args = parser.parse_args()
     if args.trials < 1 or args.warmups < 0 or args.timeout <= 0:
         parser.error("--trials must be positive; warmups nonnegative; timeout positive")
@@ -192,8 +218,11 @@ def main():
                         f"  output={result['output']!r}"
                     )
 
-            valid = [timings[lang] for lang in ("C", "Cpy", "Python")
-                     if "error" not in timings[lang]]
+            valid = [
+                timings[lang]
+                for lang in ("C", "Cpy", "Python")
+                if "error" not in timings[lang]
+            ]
             if len(valid) == 3 and len({run["output"] for run in valid}) != 1:
                 message = "language outputs differ; timings are not comparable"
                 for language in timings:
@@ -205,8 +234,10 @@ def main():
 
     time_type = "CPU time" if args.cpu_time else "wall time"
     print(f"\nMedian {time_type} per process run (includes process startup)")
-    print(f"{'Benchmark':<22} {'C':>12} {'Cpy':>12} {'Python':>12}"
-          f" {'Cpy/C':>10} {'Py/C':>10}")
+    print(
+        f"{'Benchmark':<22} {'C':>12} {'Cpy':>12} {'Python':>12}"
+        f" {'Cpy/C':>10} {'Py/C':>10}"
+    )
     print("-" * 82)
     for name in names:
         row = results[name]

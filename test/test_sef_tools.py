@@ -37,9 +37,7 @@ def build_synthetic(flags=sef.SEF_FLAG_DYNAMIC | sef.SEF_FLAG_VERSYM, entry=0):
     def imp(rtype, slot, plt, ver_hash, imp_flags, name):
         nb = name.encode()
         return (
-            struct.pack(
-                "<IIIIII", rtype, slot, plt, ver_hash, imp_flags, len(nb)
-            )
+            struct.pack("<IIIIII", rtype, slot, plt, ver_hash, imp_flags, len(nb))
             + nb
             + b"\x00" * (_align4(len(nb)) - len(nb))
         )
@@ -59,9 +57,7 @@ def build_synthetic(flags=sef.SEF_FLAG_DYNAMIC | sef.SEF_FLAG_VERSYM, entry=0):
             + b"\x00" * (_align4(len(nb)) - len(nb))
         )
 
-    exports = b"".join(
-        [exp(0, 9, "add"), exp(8, 0, "sub")]
-    )
+    exports = b"".join([exp(0, 9, "add"), exp(8, 0, "sub")])
 
     segments = [
         (sef.SEG_TEXT, 0, len(text)),
@@ -112,18 +108,14 @@ def test_check_rejects_bad_layout():
         entry=0,
     )
     findings = sef.check(blob)
-    assert any(
-        "overlap in vaddr" in m for lvl, m in findings if lvl == "fail"
-    )
+    assert any("overlap in vaddr" in m for lvl, m in findings if lvl == "fail")
 
     # Entry beyond memory is a hard failure.
     blob2 = sef.pack_segments(
         [{"type": "text", "data": b"\x13\x00\x00\x00"}], entry=0x1000
     )
     findings2 = sef.check(blob2)
-    assert any(
-        "beyond total memory" in m for lvl, m in findings2 if lvl == "fail"
-    )
+    assert any("beyond total memory" in m for lvl, m in findings2 if lvl == "fail")
 
 
 def test_check_dynamic():

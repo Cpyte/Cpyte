@@ -993,7 +993,10 @@ class HookLoader:
                     # arity-compat and failure policy as every other hook
                     # method. A failed initializer is skipped; a hook *file*
                     # that cannot be loaded is still a hard error above.
-                    if registry.invoke_context(hook, "initialize", context) is _HOOK_FAILED:
+                    if (
+                        registry.invoke_context(hook, "initialize", context)
+                        is _HOOK_FAILED
+                    ):
                         continue
                     registry.register(hook)
                     loaded += 1
@@ -1422,9 +1425,7 @@ class HookDispatcher:
         for hook in self._hooks(HookStage.OPTIMIZE):
             if not isinstance(hook, OptimizeHook):
                 continue
-            should = self.registry.invoke_context(
-                hook, "should_add_passes", context
-            )
+            should = self.registry.invoke_context(hook, "should_add_passes", context)
             if should is _HOOK_FAILED or not should:
                 continue
             self.registry.invoke_context(

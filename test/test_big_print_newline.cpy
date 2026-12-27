@@ -1,4 +1,4 @@
-public main() -> int:
+public def main() -> int:
     big a = 123456789012345678901234567890
     big zero = 0
     big neg = -98765432109876543210987654321
@@ -8,7 +8,7 @@ public main() -> int:
     print(neg)
     print(u)
     print(a * a)
-    print(0 - (a * a * 3))
+    print(0 - a * a * 3)
     big hub = a * zero
     print(hub)
     dynamic[] dv = [a, 7]

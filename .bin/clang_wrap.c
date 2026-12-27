@@ -4,8 +4,7 @@
 #include <windows.h>
 
 /* Append a quoted string to a buffer, MSVCRT-style command-line escaping. */
-static void append_quoted(char **dst, size_t *cap, size_t *len, const char *s)
-{
+static void append_quoted(char **dst, size_t *cap, size_t *len, const char *s) {
     int has_ws = (strpbrk(s, " \t") != NULL);
     int quoted = has_ws;
     const char *p;
@@ -49,8 +48,7 @@ static void append_quoted(char **dst, size_t *cap, size_t *len, const char *s)
     *out = '\0';
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     const char *real_clang = "C:/Program Files/LLVM/bin/clang.exe";
     const char *target_arg = "--target=x86_64-w64-windows-gnu";
     const char *gcc_dir = "--gcc-install-dir=C:/ProgramData/mingw64/mingw64";
@@ -71,8 +69,7 @@ int main(int argc, char **argv)
             continue;
         }
         if (strncmp(a, "--target=", 9) == 0 || strncmp(a, "-target=", 8) == 0 ||
-            strncmp(a, "--gcc-install-dir=", 18) == 0 ||
-            strncmp(a, "--gcc-toolchain=", 16) == 0 ||
+            strncmp(a, "--gcc-install-dir=", 18) == 0 || strncmp(a, "--gcc-toolchain=", 16) == 0 ||
             strncmp(a, "-mtriple=", 9) == 0)
             continue;
         append_quoted(&cmd, &cap, &len, a);
@@ -95,10 +92,9 @@ int main(int argc, char **argv)
     memset(&pi, 0, sizeof(pi));
     si.cb = sizeof(si);
 
-    BOOL ok = CreateProcessA(
-        real_clang,          /* lpApplicationName */
-        cmd,                 /* lpCommandLine */
-        NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    BOOL ok = CreateProcessA(real_clang, /* lpApplicationName */
+                             cmd,        /* lpCommandLine */
+                             NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     if (!ok)
         return 1;
     WaitForSingleObject(pi.hProcess, INFINITE);

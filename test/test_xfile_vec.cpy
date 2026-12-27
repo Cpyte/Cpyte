@@ -1,5 +1,4 @@
 # Type definitions used through a chain of imports (cross-file struct access).
-
 struct Vec2:
     int x
     int y

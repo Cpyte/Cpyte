@@ -33,7 +33,6 @@ public def main() -> int:
     auto c = new Counter(9)
     auto t = add(2, 3)
     auto v = make()
-
     if i != 5:
         return 1
     if d * 2.0 != 7.0:
@@ -54,7 +53,6 @@ public def main() -> int:
         return 9
     if g != 42:
         return 10
-
     print("auto ok")
     print(i)
     print(t)

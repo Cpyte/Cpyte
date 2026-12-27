@@ -64,7 +64,9 @@ def update_readme(readme_path, results, commit, run_url):
     start_count = readme.count(START_MARKER)
     end_count = readme.count(END_MARKER)
     if start_count != end_count or start_count > 1:
-        raise ValueError("README must contain at most one matching benchmark marker pair")
+        raise ValueError(
+            "README must contain at most one matching benchmark marker pair"
+        )
 
     updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     block = render_table(results, commit, run_url, updated_at)

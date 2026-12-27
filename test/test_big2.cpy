@@ -7,7 +7,6 @@ def main() -> int:
     big quot = a / 2
     big rem = a % 2
     big neg = -a
-
     print(a)
     print("\n")
     print(b)
@@ -24,7 +23,6 @@ def main() -> int:
     print("\n")
     print(neg)
     print("\n")
-
     if a > b:
         print("gt")
     elif a == b:
@@ -32,5 +30,4 @@ def main() -> int:
     else:
         print("lt")
     print("\n")
-
     return 0

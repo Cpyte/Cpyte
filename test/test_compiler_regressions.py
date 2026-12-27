@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, "source"))
 from cpyte import CpyteCompileError, emit_program, parse_and_analyze  # noqa: E402
 from cpyte import compiling, sef  # noqa: E402
 from cpyte.astparse import parse_file  # noqa: E402
+from cpyte.formatter import format_source  # noqa: E402
 from cpyte.lexar import Lexer  # noqa: E402
 from cpyte.extension_hooks import (  # noqa: E402
     CompilerContext,
@@ -278,6 +279,7 @@ def test_cpm_module_roots_include_global_and_workspace():
 
 def _parse_with_roots(source, roots, filepath=None, workspace_root=None):
     """Analyze ``source`` with CPM roots replaced by ``roots``."""
+
     def roots_for(*_args, **_kwargs):
         return roots
 
@@ -326,8 +328,8 @@ def test_global_cpm_import_resolves_without_workspace():
         )
 
         source = (
-            'import std.demo\n'
-            'import std.extonly\n'
+            "import std.demo\n"
+            "import std.extonly\n"
             'import "plain"\n'
             "public def main() -> int:\n"
             "    return demo_value() + plain_value()\n"
@@ -359,11 +361,7 @@ def test_workspace_cpm_package_wins_over_global_and_dot_form_imports():
             "public def local_demo() -> int:\n    return 2\n",
         )
 
-        source = (
-            'import std.demo\n'
-            "public def main() -> int:\n"
-            "    return local_demo()\n"
-        )
+        source = "import std.demo\npublic def main() -> int:\n    return local_demo()\n"
         ir = _parse_with_roots(
             source,
             [local_root, global_root],
@@ -378,7 +376,7 @@ def test_deep_std_extension_import_is_still_skipped():
     # `std.<pkg>.<sub>` (and legacy `@std.<pkg>.<sub>`) is resolved at runtime;
     # it must not be reported as a missing CPM package.
     parse_and_analyze(
-        'import std.math.foo\npublic def main() -> int:\n    return 0\n',
+        "import std.math.foo\npublic def main() -> int:\n    return 0\n",
         enable_extensions=False,
     )
 
@@ -393,6 +391,7 @@ def test_lsp_import_completions_include_global_cpm_packages():
         _write_cpm_package(
             global_root, os.path.join("@std", "lspdemo"), "lspdemo", "1.0", ""
         )
+
         def roots_for(*_args, **_kwargs):
             return [global_root]
 
@@ -408,7 +407,7 @@ def test_semantic_lints_see_reads_in_compound_contexts():
     lsp_server, _ = _lsp_server("")
     if lsp_server is None:
         return
-    source = '''class Error:
+    source = """class Error:
     int code
 
 def get(x: int) -> int:
@@ -432,7 +431,7 @@ def f(n: int) -> int:
     except Error:
         total = 0
     return total
-'''
+"""
     _tokens, parsed, analyzer, error = lsp_server._analyze(source)
     assert error is None
     assert parsed
@@ -465,12 +464,12 @@ def test_w1001_diagnostic_points_at_name_and_has_rename_quickfix():
 
 
 def test_undeclared_call_suggests_close_function_name():
-    source = '''def total() -> int:
+    source = """def total() -> int:
     return 7
 
 def main() -> int:
     return totl()
-'''
+"""
     try:
         parse_and_analyze(source, enable_extensions=False)
     except CpyteCompileError as exc:
@@ -485,7 +484,7 @@ def test_lsp_completion_prefix_at_cursor_and_call_snippet():
     lsp_server, ls = _lsp_server("")
     if lsp_server is None:
         return
-    source = '''class Thing:
+    source = """class Thing:
     int value
 
 def add(a: int, b: int) -> int:
@@ -495,7 +494,7 @@ def main() -> int:
     Thing* p = new Th
     int x = ad
     return x
-'''
+"""
     ls.workspace.get_text_document = lambda _uri: SimpleNamespace(source=source)
     type_items = _complete(lsp_server, ls, 7, len("    Thing* p = new Th"))
     assert [item.label for item in type_items] == ["Thing"]
@@ -509,7 +508,7 @@ def test_lsp_completion_resolves_member_and_call_chains():
     lsp_server, _ = _lsp_server("")
     if lsp_server is None:
         return
-    template = '''class Inner:
+    template = """class Inner:
     int value
     def show(self: Inner*) -> int:
         return self.value
@@ -526,7 +525,7 @@ def main() -> int:
     Outer* o = new Outer()
     {expression}
     return 0
-'''
+"""
 
     def items_for(expression):
         source = template.format(expression=expression)
@@ -553,9 +552,7 @@ def test_lsp_bare_and_quoted_import_completions():
         return
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "modules")
-        _write_cpm_package(
-            root, os.path.join("@std", "lspdemo"), "lspdemo", "1.0", ""
-        )
+        _write_cpm_package(root, os.path.join("@std", "lspdemo"), "lspdemo", "1.0", "")
 
         def complete(source):
             server, ls = _lsp_server(source)
@@ -578,14 +575,14 @@ def test_lsp_hover_renders_decorators_as_source_text():
     lsp_server, ls = _lsp_server("")
     if lsp_server is None:
         return
-    source = '''def timer(n int) -> decorated:
+    source = """def timer(n int) -> decorated:
     code()
     result = result + n
 
 @timer(10)
 def compute() -> int:
     return 42
-'''
+"""
     ls.workspace.get_text_document = lambda _uri: SimpleNamespace(source=source)
     params = SimpleNamespace(
         text_document=SimpleNamespace(uri="file:///tmp/decorator.cpy"),
@@ -1040,14 +1037,8 @@ def test_clang_special_float_constants_are_parseable():
     assert "ret x86_fp80 0xKFFFF8000000000000000" in rewritten
     assert "ret fp128 0xL7FFF0000000000000000000000000001" in rewritten
     # The type of a later phi entry comes from the phi itself.
-    assert (
-        "phi double [ 0.000000e+00, %a ], [ 0x7FF8000000000000, %b ]"
-        in rewritten
-    )
-    assert (
-        "phi float [ 0.000000e+00, %a ], [ 0x7FF0000020000000, %b ]"
-        in rewritten
-    )
+    assert "phi double [ 0.000000e+00, %a ], [ 0x7FF8000000000000, %b ]" in rewritten
+    assert "phi float [ 0.000000e+00, %a ], [ 0x7FF0000020000000, %b ]" in rewritten
     assert (
         "phi x86_fp80 [ 0xK3FFF8000000000000000, %a ], "
         "[ 0xK7FFFC0000000000000000, %b ]" in rewritten
@@ -1075,8 +1066,7 @@ def test_linker_object_cache_reuses_and_invalidates():
         header.write_text("static int tiny_bias(void){return 1;}\n")
         src = Path(root) / "tiny.c"
         src.write_text(
-            '#include "tiny.h"\n'
-            "int tiny_add(int a, int b){return a+b+tiny_bias();}\n"
+            '#include "tiny.h"\nint tiny_add(int a, int b){return a+b+tiny_bias();}\n'
         )
         cache_dir = os.path.join(root, "objcache")
         env = {"CPYTE_OBJCACHE_DIR": cache_dir}
@@ -1305,14 +1295,31 @@ def test_type_aliases_and_small_integer_types_compile():
     assert 'define i32 @"add"' in ir
     assert 'define i32 @"main"' in ir
     for decl in (
-        'global i1',
-        'global i8',
-        'global i16',
-        'global i32',
-        'global i64',
+        "global i1",
+        "global i8",
+        "global i16",
+        "global i32",
+        "global i64",
     ):
         assert decl in ir
-    assert "call void @\"print_int\"" not in ir  # no prints in this program
+    assert 'call void @"print_int"' not in ir  # no prints in this program
+
+
+def test_formatter_preserves_list_and_keyword_arguments():
+    source = (
+        "def f(a: int = 1, b: int = 2) -> int:\n"
+        "    return a + b\n"
+        "\n"
+        "class Empty:\n"
+        "    pass\n"
+        "\n"
+        "f(b=2, a=[1][0])\n"
+    )
+    result = format_source(source)
+    assert not result.errors, result.errors
+    assert "a: int = 1" in result.formatted
+    assert "class Empty:\n    pass" in result.formatted
+    assert format_source(result.formatted).formatted == result.formatted
 
 
 def test_type_alias_rejects_non_type_targets():

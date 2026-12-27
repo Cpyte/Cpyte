@@ -1,22 +1,21 @@
-import "stdio"
+import stdio
 
 # Regression: a variable promoted to `dynamic` inside one function must only
 # affect that function's scope. The old analyzer tracked promotions by bare
 # name across the whole module, so promoting `x` in `f` would wrongly stamp the
 # unrelated struct-typed `x` in `g` as dynamic, producing a bogus
 # "Unknown field 'val' in struct 'dynamic'" error (and breaking g).
-
 struct Pair:
     int x
     int y
 
-def build(a int) -> Pair:
+def build(a: int) -> Pair:
     Pair p
     p.x = a
     p.y = a + 2
     return p
 
-def getx(p Pair) -> int:
+def getx(p: Pair) -> int:
     return p.x
 
 def f() -> int:

@@ -404,9 +404,7 @@ def _load_package_manifests_from_source(
             try:
                 manifest = ManifestParser.validate_and_parse(manifest_path)
             except Exception as e:
-                ui.print_warn(
-                    f"Failed to load package manifest for '{base_name}': {e}"
-                )
+                ui.print_warn(f"Failed to load package manifest for '{base_name}': {e}")
                 continue
 
             if imported_packages is not None and manifest.name not in imported_packages:
@@ -605,16 +603,12 @@ def _emit(
         raise
     except (HookInvocationError, HookLoadError) as e:
         if enable_extensions:
-            get_global_hook_dispatcher().lifecycle_error(
-                _compiler_hook_context()
-            )
+            get_global_hook_dispatcher().lifecycle_error(_compiler_hook_context())
         ui.print_err(f"[hooks] {e}")
         sys.exit(1)
     except Exception as e:
         if enable_extensions:
-            get_global_hook_dispatcher().lifecycle_error(
-                _compiler_hook_context()
-            )
+            get_global_hook_dispatcher().lifecycle_error(_compiler_hook_context())
         ui.print_err(f"codegen error: {type(e).__name__}: {e}")
         if isinstance(e, RuntimeError):
             sys.exit(1)

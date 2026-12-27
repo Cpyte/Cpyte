@@ -1,8 +1,7 @@
 # Example using @package import with extension system
 # This demonstrates the package extension capabilities via CPM
-
 # Import the example package (should load its manifest and extensions)
-import @example_package
+import example_package
 
 # Test that the new keywords are recognized from the package
 def test_keywords():

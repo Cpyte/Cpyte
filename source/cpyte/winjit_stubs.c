@@ -16,13 +16,11 @@
 
 /* Fast word-aligned memory routines */
 
-void *memcpy(void *dst, const void *src, size_t n)
-{
+void *memcpy(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
     const unsigned char *s = (const unsigned char *)src;
 
-    while (n >= sizeof(uint64_t) && (((uintptr_t)d | (uintptr_t)s) % sizeof(uint64_t) == 0))
-    {
+    while (n >= sizeof(uint64_t) && (((uintptr_t)d | (uintptr_t)s) % sizeof(uint64_t) == 0)) {
         *(uint64_t *)d = *(const uint64_t *)s;
         d += sizeof(uint64_t);
         s += sizeof(uint64_t);
@@ -35,28 +33,23 @@ void *memcpy(void *dst, const void *src, size_t n)
     return dst;
 }
 
-void *memmove(void *dst, const void *src, size_t n)
-{
+void *memmove(void *dst, const void *src, size_t n) {
     unsigned char *d = (unsigned char *)dst;
     const unsigned char *s = (const unsigned char *)src;
 
     if (d == s || n == 0)
         return dst;
 
-    if (d < s || d >= s + n)
-    {
+    if (d < s || d >= s + n) {
         return memcpy(dst, src, n);
-    }
-    else
-    {
+    } else {
         size_t i = n;
-        while (i >= sizeof(uint64_t) && (((uintptr_t)(d + i) | (uintptr_t)(s + i)) % sizeof(uint64_t) == 0))
-        {
+        while (i >= sizeof(uint64_t) &&
+               (((uintptr_t)(d + i) | (uintptr_t)(s + i)) % sizeof(uint64_t) == 0)) {
             i -= sizeof(uint64_t);
             *(uint64_t *)(d + i) = *(const uint64_t *)(s + i);
         }
-        while (i > 0)
-        {
+        while (i > 0) {
             i--;
             d[i] = s[i];
         }
@@ -64,15 +57,13 @@ void *memmove(void *dst, const void *src, size_t n)
     return dst;
 }
 
-void *memset(void *dst, int c, size_t n)
-{
+void *memset(void *dst, int c, size_t n) {
     unsigned char *d = (unsigned char *)dst;
     unsigned char uc = (unsigned char)c;
 
     uint64_t pattern = (uint64_t)uc * 0x0101010101010101ULL;
 
-    while (n >= sizeof(uint64_t) && ((uintptr_t)d % sizeof(uint64_t) == 0))
-    {
+    while (n >= sizeof(uint64_t) && ((uintptr_t)d % sizeof(uint64_t) == 0)) {
         *(uint64_t *)d = pattern;
         d += sizeof(uint64_t);
         n -= sizeof(uint64_t);
@@ -89,14 +80,12 @@ void *memset(void *dst, int c, size_t n)
 struct _iobuf;
 typedef struct _iobuf FILE;
 
-extern int __cdecl _vsnprintf(char *_DstBuf, size_t _MaxCount,
-                              const char *_Format, va_list _ArgList);
-extern size_t __cdecl fwrite(const void *_Str, size_t _Size, size_t _Count,
-                             FILE *_File);
+extern int __cdecl _vsnprintf(char *_DstBuf, size_t _MaxCount, const char *_Format,
+                              va_list _ArgList);
+extern size_t __cdecl fwrite(const void *_Str, size_t _Size, size_t _Count, FILE *_File);
 extern FILE *__cdecl __acrt_iob_func(unsigned _Ix);
 
-int snprintf(char *b, size_t n, const char *f, ...)
-{
+int snprintf(char *b, size_t n, const char *f, ...) {
     va_list ap;
     va_start(ap, f);
     int r = _vsnprintf(b, n, f, ap);
@@ -104,8 +93,7 @@ int snprintf(char *b, size_t n, const char *f, ...)
     return (r < 0) ? 0 : r;
 }
 
-int sprintf(char *b, const char *f, ...)
-{
+int sprintf(char *b, const char *f, ...) {
     va_list ap;
     va_start(ap, f);
     int r = _vsnprintf(b, (size_t)0x7FFFFFFF, f, ap);
@@ -113,8 +101,7 @@ int sprintf(char *b, const char *f, ...)
     return (r < 0) ? 0 : r;
 }
 
-static int _vfprintf_internal(FILE *ff, const char *f, va_list ap)
-{
+static int _vfprintf_internal(FILE *ff, const char *f, va_list ap) {
     char stack_buf[1024];
     va_list ap_copy;
     va_copy(ap_copy, ap);
@@ -125,16 +112,14 @@ static int _vfprintf_internal(FILE *ff, const char *f, va_list ap)
     if (len < 0)
         return 0;
 
-    if ((size_t)len < sizeof(stack_buf))
-    {
+    if ((size_t)len < sizeof(stack_buf)) {
         fwrite(stack_buf, 1, (size_t)len, ff);
         return len;
     }
 
     /* Message exceeds stack buffer: dynamically allocate exact size */
     char *heap_buf = (char *)malloc((size_t)len + 1);
-    if (!heap_buf)
-    {
+    if (!heap_buf) {
         fwrite(stack_buf, 1, sizeof(stack_buf) - 1, ff);
         return (int)sizeof(stack_buf) - 1;
     }
@@ -146,8 +131,7 @@ static int _vfprintf_internal(FILE *ff, const char *f, va_list ap)
     return len;
 }
 
-int printf(const char *f, ...)
-{
+int printf(const char *f, ...) {
     va_list ap;
     va_start(ap, f);
     int r = _vfprintf_internal(__acrt_iob_func(1), f, ap);
@@ -155,8 +139,7 @@ int printf(const char *f, ...)
     return r;
 }
 
-int fprintf(FILE *ff, const char *f, ...)
-{
+int fprintf(FILE *ff, const char *f, ...) {
     va_list ap;
     va_start(ap, f);
     int r = _vfprintf_internal(ff, f, ap);
@@ -168,8 +151,7 @@ int fprintf(FILE *ff, const char *f, ...)
 
 extern double fmod(double x, double y);
 
-double floor(double x)
-{
+double floor(double x) {
     double m = fmod(x, 1.0);
     double r = x - m;
     if (m < 0.0)
@@ -179,9 +161,7 @@ double floor(double x)
 
 /* Optimized unsigned 128-bit division and remainder */
 
-static unsigned __int128 divmod128(unsigned __int128 a, unsigned __int128 b,
-                                   int want_q)
-{
+static unsigned __int128 divmod128(unsigned __int128 a, unsigned __int128 b, int want_q) {
     if (b == 0)
         return 0; /* Division by zero safety guard */
     if (a < b)
@@ -196,11 +176,9 @@ static unsigned __int128 divmod128(unsigned __int128 a, unsigned __int128 b,
     uint64_t a_hi = (uint64_t)(a >> 64);
     int start_bit = a_hi ? (127 - __builtin_clzll(a_hi)) : (63 - __builtin_clzll((uint64_t)a));
 
-    for (int i = start_bit; i >= 0; i--)
-    {
+    for (int i = start_bit; i >= 0; i--) {
         r = (r << 1) | ((a >> i) & 1);
-        if (r >= b)
-        {
+        if (r >= b) {
             r -= b;
             q |= ((unsigned __int128)1 << i);
         }
@@ -208,12 +186,6 @@ static unsigned __int128 divmod128(unsigned __int128 a, unsigned __int128 b,
     return want_q ? q : r;
 }
 
-unsigned __int128 __udivti3(unsigned __int128 a, unsigned __int128 b)
-{
-    return divmod128(a, b, 1);
-}
+unsigned __int128 __udivti3(unsigned __int128 a, unsigned __int128 b) { return divmod128(a, b, 1); }
 
-unsigned __int128 __umodti3(unsigned __int128 a, unsigned __int128 b)
-{
-    return divmod128(a, b, 0);
-}
+unsigned __int128 __umodti3(unsigned __int128 a, unsigned __int128 b) { return divmod128(a, b, 0); }

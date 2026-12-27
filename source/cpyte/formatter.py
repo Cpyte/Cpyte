@@ -83,6 +83,7 @@ def _escape_string(value: str) -> str:
 
 _IDENT_RE = _re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+
 def _char_text(code: int) -> str:
     ch = chr(code & 0xFF)
     return "'" + _STRING_ESCAPES.get(ch, ch) + "'"
@@ -109,35 +110,39 @@ def _line(node) -> int:
 
 def _node_signature(node):
     if isinstance(node, dict):
-        return ("dict", node.get("type"), _line(node))
+        return (
+            "dict",
+            tuple(
+                (key, _node_signature(value))
+                for key, value in sorted(node.items())
+                if key != "_token"
+            ),
+        )
     if isinstance(node, (list, tuple)):
         return tuple(_node_signature(n) for n in node)
-    cname = type(node).__name__
+    if not isinstance(node, astparse.Node):
+        return node
+
     if isinstance(node, astparse.Number):
-        return cname, node.value
-    if isinstance(node, astparse.String):
-        return cname, node.value
-    if isinstance(node, astparse.FString):
-        return cname, repr(node.parts)
-    if isinstance(node, astparse.Variable):
-        return cname, node.name
-    if isinstance(node, astparse.UnaryOp):
-        return cname, getattr(node.op, "name", node.op), _node_signature(node.operand)
-    if isinstance(node, astparse.BinOp):
-        return (
-            cname,
-            getattr(node.op, "name", node.op),
-            _node_signature(node.left),
-            _node_signature(node.right),
-        )
-    if isinstance(node, astparse.IfExp):
-        return (
-            cname,
-            _node_signature(node.body),
-            _node_signature(node.cond),
-            _node_signature(node.orelse),
-        )
-    return cname, _line(node)
+        token = getattr(node, "_token", None)
+        is_null = token is not None and token.value == "null"
+        return "Number", node.value, node.is_bool, node.is_char, is_null
+
+    fields = []
+    for cls in reversed(type(node).__mro__):
+        slots = cls.__dict__.get("__slots__", ())
+        if isinstance(slots, str):
+            slots = (slots,)
+        for name in slots:
+            if (
+                name.startswith("__")
+                or name in {"_token", "inferred_type", "meta", "module"}
+                or name.endswith("_token")
+                or not hasattr(node, name)
+            ):
+                continue
+            fields.append((name, _node_signature(getattr(node, name))))
+    return type(node).__name__, tuple(fields)
 
 
 class _Formatter:
@@ -252,13 +257,25 @@ class _Formatter:
 
     def _postfix_base(self, node):
         if isinstance(
-            node, (astparse.BinOp, astparse.UnaryOp, astparse.Deref, astparse.AddrOf)
+            node,
+            (
+                astparse.BinOp,
+                astparse.UnaryOp,
+                astparse.Deref,
+                astparse.AddrOf,
+                astparse.CastExpr,
+                astparse.AsExpr,
+                astparse.IfExp,
+            ),
         ):
             return "(" + self._expr(node) + ")"
         return self._expr(node)
 
     def _atom_text(self, node):
         if isinstance(node, astparse.Number):
+            token = getattr(node, "_token", None)
+            if token is not None and token.value == "null":
+                return "null"
             if getattr(node, "is_bool", False):
                 return "true" if node.value == "1" else "false"
             if getattr(node, "is_char", False):
@@ -270,6 +287,11 @@ class _Formatter:
             return self._fstring_text(node)
         if isinstance(node, astparse.Variable):
             return node.name
+        if isinstance(node, astparse.ListLit):
+            items = ", ".join(self._expr(item) for item in node.items)
+            return f"[{items}]"
+        if isinstance(node, astparse.KeywordArg):
+            return f"{node.name}={self._expr(node.value)}"
         if isinstance(node, astparse.Call):
             callee = self._postfix_base(node.callee)
             args = ", ".join(self._expr(a) for a in node.args)
@@ -287,7 +309,7 @@ class _Formatter:
         if isinstance(node, astparse.SizeOf):
             return f"sizeof({node.type_expr})"
         if isinstance(node, astparse.CastExpr):
-            return f"({node.type_expr}){self._expr(node.expr)}"
+            return f"({node.type_expr})({self._expr(node.expr)})"
         if isinstance(node, astparse.AsExpr):
             return f"{self._expr(node.expr)} as {node.type_expr}"
         if isinstance(node, astparse.NewExpr):
@@ -309,6 +331,9 @@ class _Formatter:
         return "?"
 
     def _emit_body(self, body, level: int):
+        if not body:
+            self._out.append(self._indent(level) + "pass")
+            return
         for stmt in body:
             self._emit_statement(stmt, level)
 
@@ -460,8 +485,10 @@ class _Formatter:
         vis = f"{node.visibility} " if node.visibility else ""
         generic = f"<{', '.join(node.generic_params)}>" if node.generic_params else ""
         const_params = set(getattr(node, "const_params", None) or ())
+        defaults = getattr(node, "defaults", None) or {}
         params = ", ".join(
-            f"({n}): {t}" if n in const_params else f"{n}: {t}"
+            (f"({n}): {t}" if n in const_params else f"{n}: {t}")
+            + (f" = {self._expr(defaults[n])}" if n in defaults else "")
             for n, t in node.params.items()
         )
         ret = f" -> {node.rettype}" if node.rettype else ""
@@ -480,13 +507,18 @@ class _Formatter:
     def _emit_classdef(self, node, level: int):
         generic = f"<{', '.join(node.generic_params)}>" if node.generic_params else ""
         base = f"({node.base})" if node.base else ""
-        if getattr(node, "sealed", False):
+        if getattr(node, "sealed", False) and getattr(node, "dataclass", False):
+            kw = "sealed dataclass class"
+        elif getattr(node, "sealed", False):
             kw = "sealed class"
         elif getattr(node, "dataclass", False):
             kw = "dataclass class"
         else:
             kw = "class"
         self._header(node, f"{kw} {node.name}{generic}{base}:", level)
+        if not node.fields and not node.methods and not node.properties:
+            self._emit_body([], level + 1)
+            return
         for f in node.fields:
             self._emit_field(f, level + 1)
         for p in getattr(node, "properties", None) or ():
@@ -666,6 +698,19 @@ def format_source(
             result.errors.append(
                 f"comment preservation failed: {len(comments)} -> {re_comment_count}"
             )
+        else:
+            try:
+                formatted_tokens = Lexer(
+                    text, tab_size=tab_size, enable_extensions=enable_extensions
+                ).get_tokens()
+                formatted_ast, _ = astparse.parse_file(
+                    formatted_tokens, enable_extensions=enable_extensions
+                )
+            except (LexerError, astparse.ParseError) as e:
+                result.errors.append(f"formatted source does not parse: {e}")
+            else:
+                if _node_signature(parsed) != _node_signature(formatted_ast):
+                    result.errors.append("formatting changed the syntax tree")
     return result
 
 

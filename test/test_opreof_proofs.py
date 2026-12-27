@@ -74,7 +74,11 @@ def _eval(expr, env, ty):
     if isinstance(expr, o.Var):
         return env[expr.name]
     if isinstance(expr, o.Select):
-        branch = expr.then_expr if _eval(expr.cond, env, getattr(o, "BOOL", ty)) else expr.else_expr
+        branch = (
+            expr.then_expr
+            if _eval(expr.cond, env, getattr(o, "BOOL", ty))
+            else expr.else_expr
+        )
         return _eval(branch, env, ty)
 
     if not isinstance(expr, o.Op):
@@ -87,8 +91,21 @@ def _eval(expr, env, ty):
     def wrap(v):
         return result_ty.wrap(v)
 
-    if op in ("add", "sub", "mul", "and", "or", "xor", "shl", "shru", "shrs",
-              "divu", "divs", "remu", "rems"):
+    if op in (
+        "add",
+        "sub",
+        "mul",
+        "and",
+        "or",
+        "xor",
+        "shl",
+        "shru",
+        "shrs",
+        "divu",
+        "divs",
+        "remu",
+        "rems",
+    ):
         a, b = args
         bits = result_ty.width
         mask = result_ty.mask
@@ -132,9 +149,16 @@ def _eval(expr, env, ty):
     if op in ("eq", "ne", "ltu", "lteu", "gtu", "gteu", "lts", "ltes", "gts", "gtes"):
         a, b = args
         cmp_map = {
-            "eq": a == b, "ne": a != b,
-            "ltu": a < b, "lteu": a <= b, "gtu": a > b, "gteu": a >= b,
-            "lts": a < b, "ltes": a <= b, "gts": a > b, "gtes": a >= b,
+            "eq": a == b,
+            "ne": a != b,
+            "ltu": a < b,
+            "lteu": a <= b,
+            "gtu": a > b,
+            "gteu": a >= b,
+            "lts": a < b,
+            "ltes": a <= b,
+            "gts": a > b,
+            "gtes": a >= b,
         }
         return int(cmp_map[op])
 

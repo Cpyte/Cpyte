@@ -4,8 +4,8 @@
 #include "../source/cpyte/runpy_runtime.c"
 
 int main(void) {
-    Table* table = runpy_create_table(0);
-    Table* table_identity = table;
+    Table *table = runpy_create_table(0);
+    Table *table_identity = table;
     size_t initial_capacity = table->capacity;
     assert(runpy_hashmap_is_valid(table));
     assert(_hm_table_valid(table));
@@ -17,9 +17,8 @@ int main(void) {
     uintptr_t colliding_keys[4];
     size_t collisions_found = 0;
     size_t collision_bucket = 0;
-    for (uintptr_t candidate = 1;
-            candidate < 10000 && collisions_found < 4; ++candidate) {
-        size_t bucket = _hm_kvhash((void*)candidate) & 7;
+    for (uintptr_t candidate = 1; candidate < 10000 && collisions_found < 4; ++candidate) {
+        size_t bucket = _hm_kvhash((void *)candidate) & 7;
         if (collisions_found == 0) {
             collision_bucket = bucket;
         }
@@ -29,27 +28,26 @@ int main(void) {
     }
     assert(collisions_found == 4);
     for (size_t i = 0; i < 3; ++i) {
-        table = runpy_hashmap_put(
-            table, (void*)colliding_keys[i], (void*)(colliding_keys[i] + 100));
+        table =
+            runpy_hashmap_put(table, (void *)colliding_keys[i], (void *)(colliding_keys[i] + 100));
     }
-    table = runpy_hashmap_erase(table, (void*)colliding_keys[0]);
-    assert(runpy_hashmap_get(table, (void*)colliding_keys[2]) ==
-        (void*)(colliding_keys[2] + 100));
-    table = runpy_hashmap_put(
-        table, (void*)colliding_keys[3], (void*)(colliding_keys[3] + 100));
+    table = runpy_hashmap_erase(table, (void *)colliding_keys[0]);
+    assert(runpy_hashmap_get(table, (void *)colliding_keys[2]) ==
+           (void *)(colliding_keys[2] + 100));
+    table = runpy_hashmap_put(table, (void *)colliding_keys[3], (void *)(colliding_keys[3] + 100));
     assert(runpy_hashmap_size(table) == 3);
-    assert(runpy_hashmap_get(table, (void*)colliding_keys[2]) ==
-        (void*)(colliding_keys[2] + 100));
+    assert(runpy_hashmap_get(table, (void *)colliding_keys[2]) ==
+           (void *)(colliding_keys[2] + 100));
     for (size_t i = 1; i < 4; ++i) {
-        table = runpy_hashmap_erase(table, (void*)colliding_keys[i]);
+        table = runpy_hashmap_erase(table, (void *)colliding_keys[i]);
     }
     assert(runpy_hashmap_is_empty(table));
 
-    void* keys[64];
-    void* values[64];
+    void *keys[64];
+    void *values[64];
     for (uintptr_t i = 0; i < 64; ++i) {
-        keys[i] = (void*)(i + 1);
-        values[i] = (void*)(i + 101);
+        keys[i] = (void *)(i + 1);
+        values[i] = (void *)(i + 101);
         table = runpy_hashmap_put(table, keys[i], values[i]);
         assert(table == table_identity);
     }
@@ -80,11 +78,11 @@ int main(void) {
         table = runpy_hashmap_erase(table, keys[i]);
     }
     for (uintptr_t i = 1000; i < 1100; ++i) {
-        table = runpy_hashmap_put(table, (void*)i, (void*)(i + 500));
+        table = runpy_hashmap_put(table, (void *)i, (void *)(i + 500));
     }
     for (uintptr_t i = 1000; i < 1100; ++i) {
-        assert(runpy_hashmap_contains(table, (void*)i));
-        assert(runpy_hashmap_get(table, (void*)i) == (void*)(i + 500));
+        assert(runpy_hashmap_contains(table, (void *)i));
+        assert(runpy_hashmap_get(table, (void *)i) == (void *)(i + 500));
     }
 
     table = runpy_hashmap_put(table, NULL, NULL);
@@ -98,7 +96,7 @@ int main(void) {
     table = runpy_hashmap_put(table, keys[2], values[2]);
     assert(runpy_hashmap_get(table, keys[2]) == values[2]);
 
-    Table* invalid = runpy_create_table(SIZE_MAX);
+    Table *invalid = runpy_create_table(SIZE_MAX);
     assert(invalid == NULL);
     assert(!runpy_hashmap_is_valid(invalid));
     assert(runpy_hashmap_size(invalid) == 0);
@@ -109,11 +107,11 @@ int main(void) {
 
     runpy_hashmap_destroy(table);
 
-    Table* runtime_table = runpy_create_tables();
+    Table *runtime_table = runpy_create_tables();
     assert(runpy_hashmap_is_valid(runtime_table));
     runpy_hashmap_destroy(runtime_table);
 
-    Class* class_value = runpy_create_class(42);
+    Class *class_value = runpy_create_class(42);
     assert(class_value != NULL);
     assert(class_value->Index == 42);
     assert(runpy_hashmap_is_valid(class_value->Table));

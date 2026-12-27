@@ -26,23 +26,22 @@ void *malloc(unsigned long size) {
     unsigned long req = (size + align - 1) & ~(align - 1);
 
     /* simple bump — no lock needed on single-core */
-    if (heap_top + req > HEAP_SIZE) return (void*)0;
+    if (heap_top + req > HEAP_SIZE)
+        return (void *)0;
 
     old = heap_top;
     heap_top += req;
-    return (void*)(heap + old);
+    return (void *)(heap + old);
 }
 
-void free(void *p) {
-    (void)p;  /* no-op */
-}
+void free(void *p) { (void)p; /* no-op */ }
 
 void *calloc(unsigned long count, unsigned long size) {
     unsigned long total = count * size;
     void *p = malloc(total);
     if (p) {
         for (unsigned long i = 0; i < total; i++)
-            ((char*)p)[i] = 0;
+            ((char *)p)[i] = 0;
     }
     return p;
 }
@@ -50,19 +49,23 @@ void *calloc(unsigned long count, unsigned long size) {
 void *realloc(void *p, unsigned long size) {
     (void)p;
     (void)size;
-    return (void*)0;  /* not supported */
+    return (void *)0; /* not supported */
 }
 
 /* ── String ops ──────────────────────────────────────────────────── */
 
 unsigned long strlen(const char *s) {
     unsigned long n = 0;
-    while (s[n]) n++;
+    while (s[n])
+        n++;
     return n;
 }
 
 int strcmp(const char *a, const char *b) {
-    while (*a && *a == *b) { a++; b++; }
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
     return (unsigned char)*a - (unsigned char)*b;
 }
 
@@ -87,28 +90,28 @@ int strcmp(const char *a, const char *b) {
  * reads a0..a3 as machine words either way.
  */
 
-#define SYS_YIELD       0
-#define SYS_EXIT        1
-#define SYS_BLOCK       2
-#define SYS_WAKE        3
-#define SYS_SLEEP       4
-#define SYS_SEND        5
-#define SYS_RECV        6
-#define SYS_OPEN        7
-#define SYS_READ        8
-#define SYS_WRITE       9
-#define SYS_CLOSE      10
-#define SYS_PUTC       11
-#define SYS_SPAWN      12
-#define SYS_TERMINATE  13
-#define SYS_LOADLIB    14
-#define SYS_UNLOADLIB  15
-#define SYS_DLSYM      16
-#define SYS_LIBINFO    17
+#define SYS_YIELD 0
+#define SYS_EXIT 1
+#define SYS_BLOCK 2
+#define SYS_WAKE 3
+#define SYS_SLEEP 4
+#define SYS_SEND 5
+#define SYS_RECV 6
+#define SYS_OPEN 7
+#define SYS_READ 8
+#define SYS_WRITE 9
+#define SYS_CLOSE 10
+#define SYS_PUTC 11
+#define SYS_SPAWN 12
+#define SYS_TERMINATE 13
+#define SYS_LOADLIB 14
+#define SYS_UNLOADLIB 15
+#define SYS_DLSYM 16
+#define SYS_LIBINFO 17
 
 /* Loader return codes (abi/scorpion.h). */
 #define SCORPION_LOAD_GLOBAL 0x1u
-#define SCORPION_LOAD_LOCAL  0x2u
+#define SCORPION_LOAD_LOCAL 0x2u
 #define SCORPION_VER_ANY 0u
 
 /*
@@ -117,13 +120,13 @@ int strcmp(const char *a, const char *b) {
  * builds the same layout (uint32/uint16 lower to i32/i16), so the two agree.
  */
 typedef struct {
-    unsigned int  base;
-    unsigned int  plt_base;
-    unsigned int  plt_size;
-    unsigned int  export_count;
-    unsigned int  import_count;
-    unsigned int  ver_count;
-    unsigned int  bound_count;
+    unsigned int base;
+    unsigned int plt_base;
+    unsigned int plt_size;
+    unsigned int export_count;
+    unsigned int import_count;
+    unsigned int ver_count;
+    unsigned int bound_count;
     unsigned short refcount;
     unsigned short flags;
 } ScorpionLibInfo;
@@ -132,45 +135,36 @@ typedef struct {
  * The single ecall encoding: a7 = syscall number, arguments in a0..a3,
  * result in a0. Every scorpion_* wrapper below is a one-liner over this.
  */
-static uintptr_t sc_syscall(uintptr_t num, uintptr_t p0, uintptr_t p1,
-                            uintptr_t p2, uintptr_t p3) {
+static uintptr_t sc_syscall(uintptr_t num, uintptr_t p0, uintptr_t p1, uintptr_t p2, uintptr_t p3) {
     register uintptr_t a0 asm("a0") = p0;
     register uintptr_t a1 asm("a1") = p1;
     register uintptr_t a2 asm("a2") = p2;
     register uintptr_t a3 asm("a3") = p3;
     register uintptr_t a7 asm("a7") = num;
-    __asm__ volatile ("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a3), "r"(a7) : "memory");
+    __asm__ volatile("ecall" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a3), "r"(a7) : "memory");
     return a0;
 }
 
-void scorpion_yield(void) {
-    (void)sc_syscall(SYS_YIELD, 0, 0, 0, 0);
-}
+void scorpion_yield(void) { (void)sc_syscall(SYS_YIELD, 0, 0, 0, 0); }
 
 void scorpion_exit(void) {
     (void)sc_syscall(SYS_EXIT, 0, 0, 0, 0);
-    for (;;) {}
+    for (;;) {
+    }
 }
 
-void scorpion_block(void) {
-    (void)sc_syscall(SYS_BLOCK, 0, 0, 0, 0);
-}
+void scorpion_block(void) { (void)sc_syscall(SYS_BLOCK, 0, 0, 0, 0); }
 
-void scorpion_sleep(unsigned ticks) {
-    (void)sc_syscall(SYS_SLEEP, ticks, 0, 0, 0);
-}
+void scorpion_sleep(unsigned ticks) { (void)sc_syscall(SYS_SLEEP, ticks, 0, 0, 0); }
 
-void scorpion_wake(unsigned pid) {
-    (void)sc_syscall(SYS_WAKE, pid, 0, 0, 0);
-}
+void scorpion_wake(unsigned pid) { (void)sc_syscall(SYS_WAKE, pid, 0, 0, 0); }
 
 int scorpion_send(unsigned pid, unsigned type, const void *data, unsigned len) {
     return (int)sc_syscall(SYS_SEND, pid, type, (uintptr_t)data, len);
 }
 
 int scorpion_recv(unsigned *type, void *buf, unsigned len, unsigned *sender_pid) {
-    return (int)sc_syscall(SYS_RECV, (uintptr_t)type, (uintptr_t)buf, len,
-                           (uintptr_t)sender_pid);
+    return (int)sc_syscall(SYS_RECV, (uintptr_t)type, (uintptr_t)buf, len, (uintptr_t)sender_pid);
 }
 
 void scorpion_putc(const char *s, unsigned len) {
@@ -189,17 +183,13 @@ int scorpion_write(int fd, const void *buf, unsigned size) {
     return (int)sc_syscall(SYS_WRITE, (uintptr_t)fd, (uintptr_t)buf, size, 0);
 }
 
-int scorpion_close(int fd) {
-    return (int)sc_syscall(SYS_CLOSE, (uintptr_t)fd, 0, 0, 0);
-}
+int scorpion_close(int fd) { return (int)sc_syscall(SYS_CLOSE, (uintptr_t)fd, 0, 0, 0); }
 
 int scorpion_spawn(const void *sef_data, unsigned size, unsigned priority) {
     return (int)sc_syscall(SYS_SPAWN, (uintptr_t)sef_data, size, priority, 0);
 }
 
-int scorpion_terminate(unsigned pid) {
-    return (int)sc_syscall(SYS_TERMINATE, pid, 0, 0, 0);
-}
+int scorpion_terminate(unsigned pid) { return (int)sc_syscall(SYS_TERMINATE, pid, 0, 0, 0); }
 
 int scorpion_loadlib(const void *sef_data, unsigned size, unsigned flags) {
     return (int)sc_syscall(SYS_LOADLIB, (uintptr_t)sef_data, size, flags, 0);
@@ -233,8 +223,8 @@ int scorpion_ver_hash(const char *v, unsigned len) {
     return (int)h;
 }
 
-void *scorpion_sym_ver(const char *name, unsigned name_len,
-                       const char *version, unsigned version_len) {
+void *scorpion_sym_ver(const char *name, unsigned name_len, const char *version,
+                       unsigned version_len) {
     uintptr_t hash = (version == 0 || version_len == 0)
                          ? (uintptr_t)SCORPION_VER_ANY
                          : (uintptr_t)(unsigned)scorpion_ver_hash(version, version_len);
@@ -260,12 +250,14 @@ static char *int_to_str(int n, char *buf) {
     /* generate digits in reverse */
     char tmp[12];
     int i = 0;
-    if (u == 0) tmp[i++] = '0';
+    if (u == 0)
+        tmp[i++] = '0';
     while (u > 0) {
         tmp[i++] = '0' + (u % 10);
         u /= 10;
     }
-    while (i > 0) buf[len++] = tmp[--i];
+    while (i > 0)
+        buf[len++] = tmp[--i];
     buf[len] = '\0';
     return buf;
 }
@@ -290,12 +282,14 @@ void print_int64(long long n) {
     }
     char tmp[24];
     int i = 0;
-    if (u == 0) tmp[i++] = '0';
+    if (u == 0)
+        tmp[i++] = '0';
     while (u > 0) {
         tmp[i++] = '0' + (u % 10);
         u /= 10;
     }
-    while (i > 0) buf[len++] = tmp[--i];
+    while (i > 0)
+        buf[len++] = tmp[--i];
     buf[len] = '\0';
     scorpion_putc(buf, len);
 }
@@ -305,12 +299,14 @@ void print_uint64(unsigned long long n) {
     unsigned long len = 0;
     char tmp[24];
     int i = 0;
-    if (n == 0) tmp[i++] = '0';
+    if (n == 0)
+        tmp[i++] = '0';
     while (n > 0) {
         tmp[i++] = '0' + (n % 10);
         n /= 10;
     }
-    while (i > 0) buf[len++] = tmp[--i];
+    while (i > 0)
+        buf[len++] = tmp[--i];
     buf[len] = '\0';
     scorpion_putc(buf, len);
 }
@@ -330,12 +326,14 @@ void print_hex(long long n) {
     buf[len++] = 'x';
     char tmp[20];
     int i = 0;
-    if (u == 0) tmp[i++] = '0';
+    if (u == 0)
+        tmp[i++] = '0';
     while (u > 0) {
         tmp[i++] = hex[u & 0xf];
         u >>= 4;
     }
-    while (i > 0) buf[len++] = tmp[--i];
+    while (i > 0)
+        buf[len++] = tmp[--i];
     buf[len] = '\0';
     scorpion_putc(buf, len);
 }
@@ -351,16 +349,20 @@ void print_str(const char *s) {
 static char *ull_to_str_alloc(unsigned long long u, int neg) {
     char tmp[24];
     int i = 0;
-    if (u == 0) tmp[i++] = '0';
+    if (u == 0)
+        tmp[i++] = '0';
     while (u > 0) {
         tmp[i++] = '0' + (u % 10);
         u /= 10;
     }
-    char *buf = (char*)malloc(i + (neg ? 1 : 0) + 1);
-    if (!buf) return (char*)0;
+    char *buf = (char *)malloc(i + (neg ? 1 : 0) + 1);
+    if (!buf)
+        return (char *)0;
     int len = 0;
-    if (neg) buf[len++] = '-';
-    while (i > 0) buf[len++] = tmp[--i];
+    if (neg)
+        buf[len++] = '-';
+    while (i > 0)
+        buf[len++] = tmp[--i];
     buf[len] = '\0';
     return buf;
 }
@@ -377,26 +379,27 @@ char *str_of_int64(long long n) {
     return ull_to_str_alloc(u, neg);
 }
 
-char *str_of_uint64(unsigned long long n) {
-    return ull_to_str_alloc(n, 0);
-}
+char *str_of_uint64(unsigned long long n) { return ull_to_str_alloc(n, 0); }
 
 char *str_of_ptr(long long n) {
     unsigned long long u = (unsigned long long)n;
     const char *hex = "0123456789abcdef";
     char tmp[20];
     int i = 0;
-    if (u == 0) tmp[i++] = '0';
+    if (u == 0)
+        tmp[i++] = '0';
     while (u > 0) {
         tmp[i++] = hex[u & 0xf];
         u >>= 4;
     }
-    char *buf = (char*)malloc(i + 3);
-    if (!buf) return (char*)0;
+    char *buf = (char *)malloc(i + 3);
+    if (!buf)
+        return (char *)0;
     int len = 0;
     buf[len++] = '0';
     buf[len++] = 'x';
-    while (i > 0) buf[len++] = tmp[--i];
+    while (i > 0)
+        buf[len++] = tmp[--i];
     buf[len] = '\0';
     return buf;
 }
@@ -416,14 +419,16 @@ int input_int(void) {
 
 /* memcpy used by generated code for string concat */
 void *memcpy(void *dst, const void *src, unsigned long n) {
-    char *d = (char*)dst;
-    const char *s = (const char*)src;
-    for (unsigned long i = 0; i < n; i++) d[i] = s[i];
+    char *d = (char *)dst;
+    const char *s = (const char *)src;
+    for (unsigned long i = 0; i < n; i++)
+        d[i] = s[i];
     return dst;
 }
 
 void *memset(void *dst, int c, unsigned long n) {
-    char *d = (char*)dst;
-    for (unsigned long i = 0; i < n; i++) d[i] = (char)c;
+    char *d = (char *)dst;
+    for (unsigned long i = 0; i < n; i++)
+        d[i] = (char)c;
     return dst;
 }

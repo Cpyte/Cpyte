@@ -1,4 +1,4 @@
-# Type aliases (`type Name = Base`, types only) and small integer spellings
+# Type aliases (`type Name = Base`, types only) and fixed-width integer spellings
 type MyInt = int
 type MyInt2 = MyInt
 type MyStr = str

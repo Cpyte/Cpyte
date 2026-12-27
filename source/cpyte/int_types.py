@@ -1,15 +1,13 @@
-"""Integer type spellings, widths and signedness shared by parser/semantic/codegen.
+"""Shared integer spellings for parsing, semantic analysis, and code generation.
 
-Every integer spelling lowers to LLVM ``iN``; signedness controls extension,
-comparisons, division, shifts and pointer arithmetic. Keeping one table here
-means new ABI-friendly spellings (``bit``/``ubit``/``byte``/``ubyte``/
-``short``/``ushort``/``uint``/...) work uniformly across all compiler stages.
+Each spelling maps to a fixed LLVM integer width. The second tuple value is
+``True`` for signed integers and ``False`` for unsigned integers.
+
+Keep this table as the source of truth when adding an integer spelling.
 """
 
-#Seriously man!? We really got independence from stdlib! I'm planning to make an OS, plan for soon!
-# There's also an chess engine...
-
-# name -> (bit width, signed)
+# Descriptive aliases and C-style spellings deliberately coexist here.
+# (bit width, is_signed)
 INT_TYPE_INFO: dict[str, tuple[int, bool]] = {
     "bit": (1, True),
     "ubit": (1, False),
@@ -62,12 +60,38 @@ PTR_WIDTH_TYPES: tuple[str, ...] = (
     "uintptr_t",
 )
 
+CANONICAL_INT_TYPE_NAMES: dict[tuple[int, bool], str] = {
+    (1, True): "bit",
+    (1, False): "ubit",
+    (8, True): "int8",
+    (8, False): "uint8",
+    (16, True): "int16",
+    (16, False): "uint16",
+    (32, True): "int32",
+    (32, False): "uint32",
+    (64, True): "int64",
+    (64, False): "uint64",
+}
+
 
 def int_width(name: str | None) -> int | None:
     """Bit width of an integer spelling, or None for non-integer types."""
     if name is None:
         return None
     return INT_TYPE_INFO.get(name, (None, None))[0]
+
+
+def human_readable_int_type(name: str | None) -> str | None:
+    """Return a concise description for editor hover text and diagnostics."""
+    info = INT_TYPE_INFO.get(name or "")
+    if info is None:
+        return None
+    width, signed = info
+    signedness = "signed" if signed else "unsigned"
+    canonical = CANONICAL_INT_TYPE_NAMES.get(info)
+    if canonical == name:
+        return f"{signedness.capitalize()} {width}-bit integer"
+    return f"{signedness.capitalize()} {width}-bit integer alias for `{canonical}`"
 
 
 def is_unsigned_int(name: str | None) -> bool:

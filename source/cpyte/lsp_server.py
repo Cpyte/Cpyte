@@ -33,7 +33,7 @@ from .astparse import (
 )
 from .clib import _BUILTIN_LIB_HEADERS
 from .formatter import format_source
-from .int_types import INT_TYPE_INFO
+from .int_types import INT_TYPE_INFO, human_readable_int_type
 from .lexar import Lexer, LexerError, TokenType, get_keywords
 from .package_manifest import cpm_module_roots, iter_cpm_version_dirs
 from .semantic_analasis import SemanticAnalyzer
@@ -234,37 +234,6 @@ _KEYWORD_DESC = {
 }
 
 _TYPE_DESC = {
-    "int": "Signed 32-bit integer",
-    "int8": "Signed 8-bit integer",
-    "uint8": "Unsigned 8-bit integer",
-    "int16": "Signed 16-bit integer",
-    "uint16": "Unsigned 16-bit integer",
-    "int32": "Signed 32-bit integer",
-    "uint32": "Unsigned 32-bit integer",
-    "int64": "Signed 64-bit integer",
-    "uint64": "Unsigned 64-bit integer",
-    "bit": "Signed 1-bit integer",
-    "ubit": "Unsigned 1-bit integer",
-    "byte": "Signed 8-bit integer",
-    "ubyte": "Unsigned 8-bit integer",
-    "short": "Signed 16-bit integer",
-    "ushort": "Unsigned 16-bit integer",
-    "small": "Alias for signed 16-bit integer",
-    "usmall": "Alias for unsigned 16-bit integer",
-    "signed": "Alias for signed 32-bit integer",
-    "unsigned": "Alias for unsigned 32-bit integer",
-    "medium": "Alias for signed 32-bit integer",
-    "umedium": "Alias for unsigned 32-bit integer",
-    "uint": "Unsigned 32-bit integer",
-    "long": "Alias for signed 64-bit integer",
-    "ulong": "Alias for unsigned 64-bit integer",
-    "large": "Alias for signed 64-bit integer",
-    "ularge": "Alias for unsigned 64-bit integer",
-    "size_t": "Unsigned 64-bit size type",
-    "ssize_t": "Signed 64-bit size type",
-    "ptrdiff_t": "Signed 64-bit pointer-difference type",
-    "intptr_t": "Signed 64-bit pointer type",
-    "uintptr_t": "Unsigned 64-bit pointer type",
     "float": "64-bit floating-point number (IEEE 754)",
     "double": "64-bit floating-point number (alias for float)",
     "str": "Heap-allocated UTF-8 string (native char*)",
@@ -273,10 +242,17 @@ _TYPE_DESC = {
     "bool": "Boolean (true or false)",
     "big": "Arbitrary-precision integer (unlimited size)",
     "ubig": "Unsigned arbitrary-precision integer",
-    "size_t": "Unsigned platform-dependent size type",
+    "size_t": "Unsigned 64-bit size type",
     "dynamic": "Dynamically-typed value (resolved at runtime)",
     "auto": "Type inferred from initializer",
 }
+_TYPE_DESC.update(
+    {
+        name: description
+        for name in INT_TYPE_INFO
+        if (description := human_readable_int_type(name)) is not None
+    }
+)
 
 _BUILTIN_FUNCS = {
     "print": "print(value: any) -> void",

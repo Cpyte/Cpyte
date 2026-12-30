@@ -1,3 +1,5 @@
+"""Load the embedded LLVM bitcode used by the native Cpyte runtime."""
+
 import base64
 import zlib
 

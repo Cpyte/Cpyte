@@ -1,3 +1,10 @@
+"""Resolve Cpyte names and types, validate operations, and annotate the AST.
+
+This stage runs after parsing and before LLVM lowering. It manages scopes and
+imports, checks declarations and expressions, and reports source diagnostics
+without generating machine code.
+"""
+
 import hashlib
 import os
 import re
@@ -113,6 +120,7 @@ from .astparse import (
     ExprStmt,
     FString,
     FuncDef,
+    FuncPtrRef,
     If,
     IfExp,
     Import,
@@ -153,6 +161,7 @@ from .clib import (
     parse_llvm_ir_text,
     resolve_library,
 )
+from .fnptr import fn_type_str, is_fn_type, parse_fn_type_str
 from .extension_hooks import (
     CompilerContext,
     DiagnosticSeverity,
@@ -752,6 +761,8 @@ def stamp_module(nodes, tag: str) -> None:
 
 
 class SemanticAnalyzer:
+    """Analyze one program using nested scopes, imported symbols, and diagnostics."""
+
     def __init__(
         self,
         source: str,
@@ -761,6 +772,7 @@ class SemanticAnalyzer:
         enable_extensions: bool = True,
         no_gc: bool = False,
         scorpion: bool = False,
+        uefi: bool = False,
     ):
         self.reporter = Reporter(source)
         self.globals = Scope()
@@ -779,6 +791,7 @@ class SemanticAnalyzer:
         self.enable_extensions = enable_extensions
         self.no_gc = no_gc
         self.scorpion = scorpion
+        self.uefi = uefi
         self._abi_node = None
         self.globals.define(
             "free", Symbol("builtin_func", "void", None, initialized=True)
@@ -803,6 +816,26 @@ class SemanticAnalyzer:
         self._gc_new_names: set[str] = set()
         if scorpion:
             self._install_scorpion_abi()
+        if uefi:
+            self._install_uefi_abi()
+
+    def _install_uefi_abi(self):
+        """Publish the UEFI x86_64 ABI (`#uefi`) into the global scope.
+
+        Mirrors `_install_scorpion_abi`: constants fold at use sites, wrappers
+        are registered with a synthetic `Llvm` node so call arity/types are
+        checked, and ABI structs are registered as normal structs.
+        """
+        from . import uefi_abi
+        from .astparse import Llvm
+
+        abi_node = Llvm("", unsafe=False)
+        self._abi_node = abi_node
+        self._register_import_symbols(uefi_abi.SYMBOLS, abi_node)
+        self._register_import_constants(uefi_abi.CONSTANTS, abi_node)
+        for struct_node in uefi_abi.struct_nodes():
+            if self.globals.lookup_local(struct_node.name) is None:
+                self._visit_struct(struct_node)
 
     def _install_scorpion_abi(self):
         """Publish the Scorpion ABI (`#scorpion`) into the global scope.
@@ -1348,6 +1381,8 @@ class SemanticAnalyzer:
         return self._infer_type_recursive(node)
 
     def _infer_type_recursive(self, node):
+        if isinstance(node, FuncPtrRef):
+            return self._infer_fnptr_ref(node)
         if isinstance(node, Number):
             if getattr(node, "is_bool", False):
                 node.inferred_type = "bool"
@@ -1911,6 +1946,17 @@ class SemanticAnalyzer:
                 and node.callee.obj.name == "super"
             ):
                 return self._infer_super_call(node)
+            # Indirect call through a function pointer: `c(args)` or `(*c)(args)`.
+            fp_node = node.callee
+            if isinstance(fp_node, Deref):
+                fp_node = fp_node.operand
+            if isinstance(fp_node, Variable):
+                fp_sym = self.current_scope.lookup(fp_node.name)
+                if fp_sym is not None and is_fn_type(fp_sym.type):
+                    fp_node.inferred_type = fp_sym.type
+                    if isinstance(node.callee, Deref):
+                        node.callee.inferred_type = fp_sym.type
+                    return self._infer_indirect_call(node, fp_sym.type)
             if isinstance(node.callee, Attr):
                 # Stamp the receiver subtree (CastExpr/Deref/Index/… chained
                 # before `.method`) so codegen can resolve the virtual/static
@@ -2030,6 +2076,9 @@ class SemanticAnalyzer:
 
         if isinstance(node, Deref):
             operand_t = self._infer_type(node.operand)
+            if is_fn_type(operand_t):
+                node.inferred_type = operand_t
+                return operand_t
             if operand_t is not None and operand_t.endswith("*"):
                 node.inferred_type = operand_t[:-1]
                 return operand_t[:-1]
@@ -2241,6 +2290,101 @@ class SemanticAnalyzer:
     @property
     def current_scope(self) -> Scope:
         return self.locals if self.locals is not None else self.globals
+
+    def _infer_fnptr_ref(self, node: FuncPtrRef):
+        """Resolve `(*a)(p1, p2) -> ret` to a canonical function-pointer type.
+
+        The signature must match the declared function `a` (aliases resolved),
+        and is recorded on the node so `_visit_vardecl` can upgrade the sugar
+        declaration (`*void` / `void*`) to a real function pointer type.
+        """
+        sym = self.current_scope.lookup(node.func_name)
+        if sym is None:
+            sym = self._lazy_resolve(node.func_name)
+        if sym is None or sym.kind not in ("function", "builtin_func"):
+            self.error(
+                f"use of undeclared function `{node.func_name}`",
+                node,
+                code="E1001",
+            )
+            return None
+        params = [self._resolve_type_alias(p) for p in node.param_types]
+        ret = self._resolve_type_alias(node.ret_type)
+        fn = getattr(sym, "node", None)
+        if isinstance(fn, FuncDef):
+            declared = [
+                self._resolve_type_alias(t)
+                for k, t in fn.params.items()
+                if k != "this"
+            ]
+            declared_ret = self._resolve_type_alias(fn.rettype or "void")
+            if declared_ret != "auto" and (
+                declared != params or declared_ret != ret
+            ):
+                self.error(
+                    f"function pointer signature `({', '.join(params)}) -> {ret}` "
+                    f"does not match `{node.func_name}` declared as "
+                    f"({', '.join(declared)}) -> {declared_ret}",
+                    node,
+                )
+                return None
+        sig = fn_type_str(params, ret)
+        node.inferred_type = sig
+        return sig
+
+    def _check_fnptr_init(self, value_node, sig: str, report_node):
+        """Validate the target function assigned to a `functionptr (*c)(...) -> ret`."""
+        parts = parse_fn_type_str(sig)
+        if parts is None:
+            return
+        target_name = None
+        target_sig = None
+        if isinstance(value_node, FuncPtrRef):
+            target_sig = getattr(value_node, "inferred_type", None) or self._infer_fnptr_ref(value_node)
+        elif isinstance(value_node, Variable):
+            sym = self.current_scope.lookup(value_node.name)
+            if sym is None:
+                sym = self._lazy_resolve(value_node.name)
+            if sym is None:
+                return  # undeclared identifier is reported by normal inference
+            if sym.kind in ("function", "builtin_func") and isinstance(sym.node, FuncDef):
+                fn = sym.node
+                target_name = value_node.name
+                target_sig = fn_type_str(
+                    [
+                        self._resolve_type_alias(t)
+                        for k, t in fn.params.items()
+                        if k != "this"
+                    ],
+                    self._resolve_type_alias(fn.rettype or "void"),
+                )
+            elif is_fn_type(sym.type):
+                target_name = value_node.name
+                target_sig = sym.type
+        if target_sig is not None and "auto" not in target_sig and target_sig != sig:
+            self.error(
+                f"function pointer `{sig}` cannot be initialized with "
+                f"`{target_name or 'value'}` of type `{target_sig}`",
+                report_node,
+            )
+
+    def _infer_indirect_call(self, node: Call, sig: str):
+        parts = parse_fn_type_str(sig)
+        if parts is None:
+            return None
+        params, ret = parts
+        for arg in node.args:
+            self._infer_type(arg)
+        if len(node.args) != len(params):
+            self.error(
+                f"function pointer expects {len(params)} argument(s), "
+                f"found {len(node.args)}",
+                node,
+            )
+            return None
+        node.meta = {"kind": "fnptr_call", "sig": sig}
+        node.inferred_type = ret
+        return ret
 
     def _resolve_callee(self, callee):
         if isinstance(callee, Variable):
@@ -2942,6 +3086,8 @@ class SemanticAnalyzer:
         """
         if name.startswith("scorpion_") and not self.scorpion:
             return "the Scorpion ABI needs `#scorpion` on the first line of the file"
+        if name.startswith("uefi_") and not self.uefi:
+            return "the UEFI ABI needs `#uefi` on the first line of the file"
         suggestion = self._suggest(name, self._scope_names())
         if suggestion:
             return (
@@ -4832,11 +4978,42 @@ class SemanticAnalyzer:
                 # the runtime kind is checked/coerced at run time.
                 if existing.kind == "variable":
                     existing.initialized = True
+            if (
+                isinstance(node.value, FuncPtrRef)
+                and val_type is not None
+                and existing is not None
+                and existing.kind == "variable"
+                and isinstance(existing.type, str)
+                and (existing.type.endswith("*") or is_fn_type(existing.type))
+            ):
+                # A `(*f)(args) -> ret` assignment upgrades a pointer-typed
+                # variable (including the `*void`/`void*` sugar) into a real
+                # function pointer in both semantic analysis and the LSP.
+                existing.type = val_type
+                decl = getattr(existing, "node", None)
+                if (
+                    isinstance(decl, VarDecl)
+                    and isinstance(decl.var_type, str)
+                    and decl.var_type.endswith("*")
+                ):
+                    # Upgrade the declaration's LLVM type too, so a bare
+                    # `*void c` followed by `c = (*f)(...) -> ...` allocates a
+                    # real function pointer rather than `void*`.
+                    decl.var_type = val_type
+                if isinstance(node.target, Variable):
+                    node.target.inferred_type = val_type
+            if (
+                existing is not None
+                and isinstance(existing.type, str)
+                and is_fn_type(existing.type)
+            ):
+                self._check_fnptr_init(node.value, existing.type, node)
             if existing is not None and existing.type == "ubig":
                 self._check_ubig_no_negative(node.value, node, "assignment")
             elif (
                 val_type is not None
                 and existing.type is not None
+                and not is_fn_type(existing.type)
                 and _array_family(val_type) != _array_family(existing.type)
             ):
                 # Allow implicit conversion from int to int64/uint64
@@ -5093,6 +5270,16 @@ class SemanticAnalyzer:
             )
         if node.init is not None:
             init_type = self._infer_type(node.init)
+            if is_fn_type(val_type):
+                self._check_fnptr_init(node.init, val_type, node)
+            if isinstance(node.init, FuncPtrRef) and init_type is not None:
+                # `*void c = (*a)(args) -> ret` (or `void* c = ...`) uses a
+                # pointer spelling only as declaration sugar. The variable is a
+                # real function pointer of the signature's LLVM type, and the
+                # LSP/semantic symbol tracks it as such.
+                if val_type == "auto" or val_type.endswith("*"):
+                    val_type = init_type
+                    node.var_type = init_type
             if val_type == "auto":
                 # `auto x = <value>` infers the declared type from the value.
                 val_type = self._infer_auto_type(
@@ -5112,6 +5299,7 @@ class SemanticAnalyzer:
             elif (
                 init_type is not None
                 and val_type is not None
+                and not is_fn_type(val_type)
                 and _array_family(init_type) != _array_family(val_type)
             ):
                 # Allow implicit conversion from int to int64/uint64
@@ -6115,6 +6303,16 @@ class SemanticAnalyzer:
         """
         if not isinstance(type_name, str) or not type_name:
             return type_name
+        if is_fn_type(type_name):
+            parts = parse_fn_type_str(type_name)
+            if parts is None:
+                return type_name
+            ps, r = parts
+            seen = set() if _seen is None else set(_seen)
+            return fn_type_str(
+                [self._resolve_type_alias(p, seen, _node) for p in ps],
+                self._resolve_type_alias(r, seen, _node),
+            )
         m = re.match(r"^(.*?)((?:(?:\[\d*\])|\*|&)+)$", type_name)
         if m is not None:
             return self._resolve_type_alias(m.group(1), _seen, _node) + m.group(2)
@@ -6181,7 +6379,9 @@ def analyze(
     enable_extensions: bool = True,
     no_gc: bool = False,
     scorpion: bool = False,
+    uefi: bool = False,
 ):
+    """Analyze a parsed program and return diagnostics or the annotated AST."""
     analyzer = SemanticAnalyzer(
         source,
         filepath=filepath,
@@ -6190,6 +6390,7 @@ def analyze(
         enable_extensions=enable_extensions,
         no_gc=no_gc,
         scorpion=scorpion,
+        uefi=uefi,
     )
     # Pre-load CPM package manifests for the packages this program imports.
     # Loading every installed package here would let a global package inject

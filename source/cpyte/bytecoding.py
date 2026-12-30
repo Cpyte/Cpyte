@@ -1,3 +1,10 @@
+"""Lower semantically analyzed Cpyte ASTs into LLVM IR.
+
+This backend maps language types and operations to LLVM values, emits runtime
+calls for managed and dynamic values, and builds the module later optimized or
+executed by :mod:`cpyte.compiling`.
+"""
+
 import hashlib
 import hmac
 import os
@@ -15,6 +22,7 @@ from .extension_hooks import (
     get_global_hook_dispatcher,
     get_global_hook_registry,
 )
+from .fnptr import is_fn_type, parse_fn_type_str
 from .int_types import INT_TYPE_INFO, INT_TYPES, UNSIGNED_TYPES, is_unsigned_int
 from .lexar import TokenType
 from .optimizations import (
@@ -261,6 +269,8 @@ def _emit_children(node) -> list:
 
 
 class LLVM:
+    """Stateful LLVM IR builder for one Cpyte program and its imported modules."""
+
     def _lookup_module_struct(self, name):
         """LLVM type for `name` as seen from the module currently being emitted.
 
@@ -326,6 +336,15 @@ class LLVM:
             return type_name
         if seen is None:
             seen = set()
+        if is_fn_type(type_name):
+            parts = parse_fn_type_str(type_name)
+            if parts is None:
+                return type_name
+            ps, r = parts
+            return (
+                f"fn({', '.join(self._resolve_type_alias(p, set(seen)) for p in ps)})"
+                f" -> {self._resolve_type_alias(r, set(seen))}"
+            )
 
         base_name = type_name
         suffixes = []
@@ -353,6 +372,16 @@ class LLVM:
 
         t = self._resolve_type_alias(t)
         t = _bc_array_norm(t)
+        fn_parts = parse_fn_type_str(t)
+        if fn_parts is not None:
+            params, ret = fn_parts
+            result = ir.PointerType(
+                ir.FunctionType(
+                    self.llvm_type(ret), [self.llvm_type(p) for p in params]
+                )
+            )
+            self._llvm_type_cache[ckey] = result
+            return result
         info = INT_TYPE_INFO.get(t)
         if info is not None:
             result = ir.IntType(info[0])
@@ -417,6 +446,10 @@ class LLVM:
 
         self._llvm_type_cache[ckey] = result
         return result
+
+    def _call_cconv(self):
+        """Calling convention for emitted calls (`win64cc` on UEFI x86_64)."""
+        return "win64cc" if self.uefi else None
 
     @staticmethod
     def _codegen_error(msg: str, node=None):
@@ -877,10 +910,12 @@ class LLVM:
         debug_nids=None,
         debug_step_ids=None,
         scorpion=False,
+        uefi=False,
     ):
         self.module = ir.Module("main")
         self.no_gc = no_gc
         self.scorpion = scorpion
+        self.uefi = uefi
         self.use_native_eh = use_native_eh
         # --- cpdb debug instrumentation (opt-in, off by default) -------------
         # When enabled, the emitter emits one `cpdbd_t_<nid>` tracer per step
@@ -1060,6 +1095,8 @@ class LLVM:
 
         if self.scorpion:
             self._declare_scorpion_abi()
+        if self.uefi:
+            self._declare_uefi_abi()
 
         # BigNum runtime functions
         bignum_fns = [
@@ -1252,10 +1289,9 @@ class LLVM:
         if not self.module.scope.is_used("strcmp"):
             self._strcmp_fn = ir.Function(self.module, strcmp_ty, "strcmp")
         else:
-            for g in self.module.globals:
-                if isinstance(g, ir.Function) and g.name == "strcmp":
-                    self._strcmp_fn = g
-                    break
+            g = self.module.globals.get("strcmp")
+            if isinstance(g, ir.Function):
+                self._strcmp_fn = g
         # If strcmp was already used but only exists as a global/alias (not an
         # ir.Function), synthesize a fresh declaration so downstream calls never
         # hit an unbound-name crash.
@@ -1324,6 +1360,69 @@ class LLVM:
                 var_arg=vararg,
             )
             self.functions[name] = ir.Function(self.module, fnty, name)
+
+    def _declare_uefi_abi(self):
+        """Declare the UEFI x86_64 ABI (`#uefi`), its entry globals and the
+        freestanding print/stringify runtime provided by `runtime_uefi.c`.
+
+        All calls on this target use the Win64 calling convention.  The emitted
+        `efi_main` trampoline stores the two UEFI entry arguments into the
+        external globals below before invoking the cpyte `main` function.
+        """
+        from . import uefi_abi
+
+        cc = "win64cc"
+        for gname in ("__cpyte_uefi_image", "__cpyte_uefi_system_table"):
+            gv = ir.GlobalVariable(self.module, _i8ptr, name=gname)
+            gv.linkage = "external"
+            self.global_vars[gname] = gv
+
+        for name, (ret_type, params, vararg) in uefi_abi.FUNCTIONS.items():
+            fnty = ir.FunctionType(
+                self.llvm_type(ret_type),
+                [self.llvm_type(t) for _, t in params],
+                var_arg=vararg,
+            )
+            fn = ir.Function(self.module, fnty, name)
+            fn.calling_convention = cc
+            self.functions[name] = fn
+
+        # Core print/stringify/input/libc symbols implemented in runtime_uefi.c.
+        core_fns = [
+            ("print_int", _void, [_i32]),
+            ("print_int64", _void, [_i64]),
+            ("print_uint64", _void, [_i64]),
+            ("print_hex", _void, [_i64]),
+            ("print_double", _void, [ir.DoubleType()]),
+            ("print_str", _void, [_i8ptr]),
+            ("str_of_int64", _i8ptr, [_i64]),
+            ("str_of_uint64", _i8ptr, [_i64]),
+            ("str_of_ptr", _i8ptr, [_i64]),
+            ("str_of_double", _i8ptr, [ir.DoubleType()]),
+            ("input_int", _i32, []),
+            ("input_str", _i8ptr, []),
+            ("malloc", _i8ptr, [_i64]),
+            ("free", _void, [_i8ptr]),
+            ("calloc", _i8ptr, [_i64, _i64]),
+            ("realloc", _i8ptr, [_i8ptr, _i64]),
+            ("strlen", _i64, [_i8ptr]),
+            ("strcmp", _i32, [_i8ptr, _i8ptr]),
+            ("memcpy", _i8ptr, [_i8ptr, _i8ptr, _i64]),
+            ("memset", _i8ptr, [_i8ptr, _i32, _i64]),
+        ]
+        for name, ret, params in core_fns:
+            existing = self.functions.get(name) or self.module.globals.get(name)
+            if existing is not None:
+                self.functions[name] = existing
+                if isinstance(existing, ir.Function):
+                    existing.calling_convention = cc
+                continue
+            fn = ir.Function(self.module, ir.FunctionType(ret, params), name)
+            fn.calling_convention = cc
+            self.functions[name] = fn
+        self._malloc_fn = self.functions["malloc"]
+        self._free_fn = self.functions["free"]
+        self._strlen_fn = self.functions["strlen"]
 
     # CRITICAL CONSTANT FOLDING BUG
     def _isolate_const_prop_branch(self, body):
@@ -1984,6 +2083,8 @@ class LLVM:
         wrapper_builder = None
         if user_main is None:
             main = ir.Function(self.module, ir.FunctionType(ir.IntType(32), []), "main")
+            if self.uefi:
+                main.calling_convention = "win64cc"
             entry = main.append_basic_block("entry")
             wrapper_builder = ir.IRBuilder(entry)
 
@@ -2011,6 +2112,26 @@ class LLVM:
                 if gc_shutdown_fn:
                     self.builder.call(gc_shutdown_fn, [])
             self.builder.ret(ir.Constant(ir.IntType(32), 0))
+
+        if self.uefi:
+            # PE32+ EFI entry point: `efi_main(ImageHandle, SystemTable)` with
+            # the Win64 calling convention.  Store the two firmware arguments
+            # into C-visible globals so `runtime_uefi.c` can reach the UEFI
+            # system table, then invoke the cpyte `main` function.
+            efi_ty = ir.FunctionType(ir.IntType(32), [_i8ptr, _i8ptr])
+            efi_main = ir.Function(self.module, efi_ty, "efi_main")
+            efi_main.calling_convention = "win64cc"
+            efi_entry = efi_main.append_basic_block("entry")
+            eb = ir.IRBuilder(efi_entry)
+            img_arg, st_arg = efi_main.args
+            eb.store(img_arg, self.global_vars["__cpyte_uefi_image"])
+            eb.store(st_arg, self.global_vars["__cpyte_uefi_system_table"])
+            main_fn = self.functions.get("main")
+            if main_fn is None:
+                res = ir.Constant(ir.IntType(32), 0)
+            else:
+                res = eb.call(main_fn, [], cconv="win64cc")
+            eb.ret(res)
 
         return self.module, self.import_src_files
 
@@ -3564,7 +3685,11 @@ class LLVM:
             func = ir.Function(
                 self.module, ir.FunctionType(ret_ty, param_tys), name=node.name
             )
+            if self.uefi:
+                func.calling_convention = "win64cc"
             self.functions[node.name] = func
+        if self.uefi:
+            func.calling_convention = "win64cc"
 
         entry = func.append_basic_block("entry")
         self.builder = ir.IRBuilder(entry)
@@ -6899,8 +7024,60 @@ class LLVM:
         )
         return self.builder.call(func, [recv, value])
 
+    @register_emitter(FuncPtrRef)
+    def emit_fnptr_ref(self, node: FuncPtrRef):
+        """`(*a)(args) -> ret` lowers to the address of `a` as a function pointer."""
+        fn = self.functions.get(node.func_name)
+        if fn is None:
+            self._codegen_error(
+                f"undefined function `{node.func_name}` in function pointer",
+                node,
+            )
+        sig = getattr(node, "inferred_type", None)
+        target_ty = self.llvm_type(sig) if sig else fn.function_type.as_pointer()
+        return self.builder.bitcast(fn, target_ty)
+
+    def _emit_indirect_call(self, node: Call, callee):
+        """Call through a function-pointer variable: `c(args)` or `(*c)(args)`."""
+        meta = getattr(node, "meta", None)
+        sig = meta.get("sig") if isinstance(meta, dict) else None
+        if not sig:
+            sig = getattr(callee, "inferred_type", None) or self.local_types.get(
+                callee.name
+            )
+        parts = parse_fn_type_str(sig)
+        if parts is None:
+            self._codegen_error("cannot resolve function pointer signature", node)
+        params, ret = parts
+        fnty = ir.FunctionType(
+            self.llvm_type(ret), [self.llvm_type(p) for p in params]
+        )
+        fnptr_ty = ir.PointerType(fnty)
+        fn_val = self.emit(callee)
+        if fn_val.type != fnptr_ty:
+            fn_val = self.builder.bitcast(fn_val, fnptr_ty)
+        args = []
+        for i, arg in enumerate(node.args):
+            val = self.emit(arg)
+            val = self._coerce_call_arg(
+                val, fnty.args[i], getattr(arg, "inferred_type", None)
+            )
+            args.append(val)
+        return self.builder.call(fn_val, args, cconv=self._call_cconv())
+
     @register_emitter(Call)
     def emit_call(self, node):
+        # Indirect call through a function pointer: `c(args)` or `(*c)(args)`.
+        fp_callee = node.callee
+        if isinstance(fp_callee, Deref):
+            fp_callee = fp_callee.operand
+        if isinstance(fp_callee, Variable) and (
+            is_fn_type(getattr(fp_callee, "inferred_type", None))
+            or is_fn_type(self.local_types.get(fp_callee.name))
+            or is_fn_type(self._global_var_types.get(fp_callee.name))
+        ):
+            return self._emit_indirect_call(node, fp_callee)
+
         # Handle method calls: obj.method(args) -> ClassName.method(obj, args)
         if (
             isinstance(node.callee, Attr)
@@ -7861,12 +8038,12 @@ class LLVM:
     def emit_print(self, node):
         values = node.value
         if not values:
-            if self.no_userspace:
+            if self.no_userspace and not self.uefi:
                 return None
             return self.builder.call(
                 self.functions["print_str"], [self._string_const("")]
             )
-        if self.no_userspace:
+        if self.no_userspace and not self.uefi:
             # In no-userspace mode, print statements become no-ops
             # Still emit the value for side effects, but don't call print function
             for expr in values:

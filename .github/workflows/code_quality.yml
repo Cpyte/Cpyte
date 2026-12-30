@@ -93,6 +93,9 @@ jobs:
       - name: Run compiler API regression tests
         run: python test/test_compiler_regressions.py
 
+      - name: Run UEFI ABI regression tests
+        run: python test/test_uefi.py
+
       - name: Run Cpyte tests
         run: python ci_test.py
 

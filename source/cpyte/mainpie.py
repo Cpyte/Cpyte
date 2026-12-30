@@ -1,10 +1,12 @@
+"""Implement the ``cpy`` command-line interface and compilation workflows."""
+
 import os
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
 if __package__:
-    from . import __version__, scorpion_abi, ui
+    from . import __version__, scorpion_abi, uefi_abi, ui
     from .astparse import FuncDef, Import, ParseError, parse_file
     from .bytecoding import LLVM
     from .compiling import (
@@ -26,8 +28,10 @@ if __package__:
         run_aot,
         run_jit,
         run_scorpion,
+        run_uefi,
         set_target_cpu,
     )
+    from .uefi_image import write_fat12_image
     from .extension_hooks import (
         CompilerContext,
         HookInvocationError,
@@ -56,7 +60,7 @@ if __package__:
     from .update_check import report_update, start_check
 else:
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-    from cpyte import __version__, scorpion_abi, ui
+    from cpyte import __version__, scorpion_abi, uefi_abi, ui
     from cpyte.astparse import FuncDef, Import, ParseError, parse_file
     from cpyte.bytecoding import LLVM
     from cpyte.compiling import (
@@ -78,8 +82,10 @@ else:
         run_aot,
         run_jit,
         run_scorpion,
+        run_uefi,
         set_target_cpu,
     )
+    from cpyte.uefi_image import write_fat12_image
     from cpyte.extension_hooks import (
         CompilerContext,
         HookInvocationError,
@@ -116,6 +122,7 @@ def _host_target_triple():
 _USAGE = """Usage: cpy [options] <source.cpy>
        cpy build [--output O] [--debug] [--opt N] [--osize] [--no-userspace] [--pic] [--lto] <source.cpy>
        cpy format [--write] [--check] [--tab-size N] <source.cpy>
+       cpy uefi [--output O] [--image IMG] [--opt N] <source.cpy>
        cpy sef <subcommand> ...
 
 Global options:
@@ -145,11 +152,14 @@ Global options:
   --jit               JIT-compile and run (default)
   --aot               Compile to a native executable
   --scorpion          Cross-compile to RISC-V 32-bit (SEF)
+  --uefi              Cross-compile to UEFI x86_64 PE32+ EFI application
+  --image IMG         With --uefi, also build a bootable FAT12 image IMG
   --version           Print the cpyte version
   -h, --help          Show this help
 
 Commands:
   build               Compile source.cpy to a native executable
+  uefi                Compile source.cpy to a UEFI x86_64 EFI application
   format              Canonically reformat source.cpy (AST-based)
   sef                 Scorpion SEF binary tools (pack/dump/check/size/digest)
 """
@@ -490,7 +500,9 @@ def _compile(
     no_gc=False,
     filepath=None,
     scorpion=False,
+    uefi=False,
 ):
+    """Run the source through lexing, parsing, semantic analysis, and codegen."""
     workspace_root = _find_workspace_root(filepath)
     registry = get_global_hook_registry()
     registry.set_strict(strict)
@@ -522,6 +534,7 @@ def _compile(
         enable_extensions=enable_extensions,
         no_gc=no_gc,
         scorpion=scorpion,
+        uefi=uefi,
     )
     if result:
         if enable_extensions:
@@ -578,6 +591,11 @@ def _detect_scorpion(source: str) -> tuple[str, bool]:
     return scorpion_abi.detect(source)
 
 
+def _detect_uefi(source: str) -> tuple[str, bool]:
+    """Look for a `#uefi` directive on the first non-blank line."""
+    return uefi_abi.detect(source)
+
+
 def _emit(
     parsed,
     generic_instantiations=None,
@@ -587,7 +605,10 @@ def _emit(
     target_triple=None,
     use_native_eh=False,
     scorpion=False,
+    uefi=False,
 ):
+    if uefi and not target_triple:
+        target_triple = "x86_64-pc-windows-msvc"
     c = LLVM(
         no_userspace=no_userspace,
         enable_extensions=enable_extensions,
@@ -595,6 +616,7 @@ def _emit(
         target_triple=target_triple,
         use_native_eh=use_native_eh,
         scorpion=scorpion,
+        uefi=uefi,
     )
     c.generic_instantiations = generic_instantiations or {}
     try:
@@ -881,6 +903,7 @@ def cmd_build(
     lto=False,
     no_gc=False,
 ):
+    """Parse ``cpy build`` options and produce the requested native artifact."""
     get_global_hook_registry().set_strict(strict)
     if not args:
         ui.print_usage(
@@ -1188,6 +1211,80 @@ Subcommands:
 """
 
 
+def cmd_uefi(args, tab_size=4, strict=False):
+    """Compile a `#uefi` program into a PE32+ EFI application and optional FAT12 image."""
+    output = None
+    image = None
+    opt = 3
+    src_file = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-o", "--output") and i + 1 < len(args):
+            output = args[i + 1]
+            i += 2
+        elif a == "--image" and i + 1 < len(args):
+            image = args[i + 1]
+            i += 2
+        elif a == "--opt" and i + 1 < len(args):
+            opt = int(args[i + 1])
+            i += 2
+        elif a == "--strict":
+            strict = True
+            i += 1
+        elif a in ("-h", "--help"):
+            print(ui.paint_usage(_USAGE, stream=sys.stderr), file=sys.stderr)
+            sys.exit(0)
+        elif not a.startswith("-"):
+            src_file = a
+            i += 1
+        else:
+            ui.print_warn(f"Unknown flag: {a}")
+            sys.exit(1)
+
+    if not src_file:
+        ui.print_usage(
+            "Usage: cpy uefi [--output O] [--image IMG] [--opt N] <source.cpy>"
+        )
+        sys.exit(1)
+
+    with open(src_file) as f:
+        source = f.read()
+    source, uefi_detected = _detect_uefi(source)
+    if not uefi_detected:
+        ui.print_warn("UEFI program should begin with `#uefi` for the UEFI ABI")
+
+    parsed, generic_instantiations = _compile(
+        source,
+        tab_size=tab_size,
+        strict=strict,
+        enable_extensions=False,
+        no_gc=True,
+        filepath=os.path.abspath(src_file),
+        uefi=True,
+    )
+    prog, src_files = _emit(
+        parsed,
+        generic_instantiations=generic_instantiations,
+        no_userspace=True,
+        enable_extensions=False,
+        no_gc=True,
+        uefi=True,
+    )
+    base = os.path.splitext(src_file)[0]
+    efi_file = output or (base + ".efi")
+    try:
+        run_uefi(prog, output=efi_file, opt_level=opt, src_files=src_files)
+    except Exception as e:
+        ui.print_err(f"UEFI build error: {e}")
+        sys.exit(1)
+    ui.print_ok(f"Wrote {efi_file}")
+    if image:
+        with open(efi_file, "rb") as f:
+            write_fat12_image(image, f.read())
+        ui.print_ok(f"Wrote {image}")
+
+
 def cmd_sef(args):
     if not args or args[0] in ("-h", "--help"):
         print(ui.paint_usage(_SEF_USAGE, stream=sys.stderr), file=sys.stderr)
@@ -1341,6 +1438,7 @@ def _main():
     lazy = None
     versym = None
     opt = None
+    image = None
     while args and args[0].startswith("--"):
         flag = args.pop(0)
         if flag == "--tab-size":
@@ -1389,6 +1487,10 @@ def _main():
             mode = "aot"
         elif flag == "--scorpion":
             mode = "scorpion"
+        elif flag == "--uefi":
+            mode = "uefi"
+        elif flag == "--image" and args:
+            image = args.pop(0)
         elif flag == "--version":
             print(ui.info(f"cpyte {__version__}"))
             sys.exit(0)
@@ -1426,6 +1528,10 @@ def _main():
         cmd_format(args[1:], tab_size=tab_size)
         return
 
+    if args[0] == "uefi":
+        cmd_uefi(args[1:], tab_size=tab_size, strict=strict)
+        return
+
     if args[0] == "sef":
         cmd_sef(args[1:])
         return
@@ -1435,6 +1541,9 @@ def _main():
 
     source, no_gc = _detect_nogc(source) if not no_gc else (source, True)
     source, scorpion = _detect_scorpion(source)
+    source, uefi = _detect_uefi(source)
+    if uefi:
+        mode = "uefi"
 
     parsed, generic_instantiations = _compile(
         source,
@@ -1444,6 +1553,7 @@ def _main():
         no_gc=no_gc,
         filepath=os.path.abspath(args[0]),
         scorpion=scorpion,
+        uefi=uefi,
     )
 
     if mode == "ast":
@@ -1459,6 +1569,16 @@ def _main():
             no_gc=True,
             target_triple="riscv32-unknown-elf",
             scorpion=scorpion,
+        )
+    elif mode == "uefi":
+        prog, src_files = _emit(
+            parsed,
+            generic_instantiations=generic_instantiations,
+            no_userspace=True,
+            enable_extensions=False,
+            no_gc=True,
+            target_triple="x86_64-pc-windows-msvc",
+            uefi=True,
         )
     elif mode == "aot":
         prog, src_files = _emit(
@@ -1482,6 +1602,20 @@ def _main():
 
     if mode == "emit-llvm":
         print(prog)
+    elif mode == "uefi":
+        out_base = os.path.splitext(args[0])[0]
+        efi_file = out_base + ".efi"
+        run_uefi(
+            prog,
+            output=efi_file,
+            opt_level=opt if opt is not None else 3,
+            src_files=src_files,
+        )
+        ui.print_ok(f"Wrote {efi_file}")
+        if image:
+            with open(efi_file, "rb") as f:
+                write_fat12_image(image, f.read())
+            ui.print_ok(f"Wrote {image}")
     elif mode == "aot":
         out_base = os.path.splitext(args[0])[0]
         obj_file = out_base + ".o"

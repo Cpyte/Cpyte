@@ -1,3 +1,5 @@
+"""Discover native C toolchains and compile/link Cpyte runtime objects."""
+
 import hashlib
 import os
 import re
@@ -212,6 +214,8 @@ def _is_clang(cc):
 
 
 class Linker:
+    """Compile native sources with cache-aware flags and link their objects."""
+
     def __init__(self, cc=None, lto=False):
         self._cc = cc or find_linker()
         self._lto = bool(lto)

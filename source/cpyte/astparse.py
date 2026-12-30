@@ -1,6 +1,13 @@
+"""Parse Cpyte tokens into the syntax-tree nodes consumed by later stages.
+
+The parser owns grammar decisions and source locations. Semantic meaning,
+symbol resolution, and LLVM lowering are handled by separate compiler stages.
+"""
+
 import re
 from typing import Any
 
+from .fnptr import fn_type_str
 from .int_types import INT_TYPE_INFO
 from .lexar import Lexer, Token, TokenType, _unescape_run
 
@@ -597,6 +604,42 @@ def _try_parse_cast_type(tokens, pos):
     return base, pos
 
 
+def _try_parse_fnptr_ref(tokens: list[Token], pos: int):
+    """Parse `(*a)(p1, p2) -> ret` into a FuncPtrRef, or return (None, pos).
+
+    This is the RHS of a function-pointer declaration such as::
+
+        *void c = (*a)(int, str) -> int
+
+    The leading `*` on the declaration is sugar: the actual LLVM type is the
+    function pointer `int (*)(int, str)` described by this signature.
+    """
+    if pos >= len(tokens) or tokens[pos].type != TokenType.LPAREN:
+        return None, pos
+    if (
+        pos + 3 >= len(tokens)
+        or tokens[pos + 1].type != TokenType.STAR
+        or tokens[pos + 2].type != TokenType.IDENTIFIER
+        or tokens[pos + 3].type != TokenType.RPAREN
+    ):
+        return None, pos
+    tok = tokens[pos]
+    func_name = tokens[pos + 2].value
+    assert func_name is not None
+    i = pos + 4
+    if i >= len(tokens) or tokens[i].type != TokenType.LPAREN:
+        return None, pos
+    try:
+        params, i = _parse_fn_params(tokens, i)
+        if params is None or i >= len(tokens) or tokens[i].type != TokenType.RETURNTYPE:
+            return None, pos
+        ret_val, i = parse_type(tokens, i + 1)
+    except ParseError:
+        return None, pos
+    ret = _type_to_str(ret_val) if isinstance(ret_val, tuple) else ret_val
+    return FuncPtrRef(func_name, params, ret, token=tok), i
+
+
 def _parse_atom(tokens: list[Token], pos: int):
     tok = tokens[pos]
 
@@ -776,6 +819,9 @@ def _parse_atom(tokens: list[Token], pos: int):
         return SizeOf(type_str, token=tok), pos
 
     if tok.type == TokenType.LPAREN:
+        fp, fp_end = _try_parse_fnptr_ref(tokens, pos)
+        if fp is not None:
+            return fp, fp_end
         save = pos + 1
         tp, tp_end = _try_parse_cast_type(tokens, save)
         if tp is not None:
@@ -1143,6 +1189,11 @@ def _parse_expr_iterative(tokens: list[Token], pos: int, min_prec: int):
                 continue
 
             if tok.type == TokenType.LPAREN:
+                fp, fp_end = _try_parse_fnptr_ref(tokens, pos)
+                if fp is not None:
+                    pos = fp_end
+                    vals.append(fp)
+                    continue
                 pos += 1
                 frames.append(("paren_rparen", tok))
                 frames.append(("binary", 0))
@@ -1277,6 +1328,7 @@ def _parse_expr_iterative(tokens: list[Token], pos: int, min_prec: int):
 
 
 def parse_file(tokens: list[Token], pos: int = 0, enable_extensions: bool = True):
+    """Parse tokens from ``pos`` and return the AST plus the next token index."""
     global _parser_extensions_enabled
     _parser_extensions_enabled = enable_extensions
     _pre_scan_user_types(tokens)
@@ -1393,8 +1445,16 @@ def _parse_standard_statement(tokens: list[Token], pos: int):
         node, pos = parse_enum(tokens, pos)
     elif tok.type == TokenType.KEYWORD and tok.value == "type":
         node, pos = parse_type_alias(tokens, pos)
-    elif tok.type == TokenType.IDENTIFIER and pos + 1 < len(tokens):
-        if tok.value in _TYPE_NAMES or _looks_like_type(tokens, pos):
+    elif tok.type == TokenType.KEYWORD and tok.value == "functionptr":
+        node, pos = parse_functionptr_decl(tokens, pos)
+    elif (tok.type == TokenType.IDENTIFIER and pos + 1 < len(tokens)) or (
+        tok.type == TokenType.STAR
+    ):
+        if (
+            tok.type == TokenType.STAR
+            or tok.value in _TYPE_NAMES
+            or _looks_like_type(tokens, pos)
+        ):
             try:
                 save = pos
                 node, pos = parse_var_decl(tokens, pos)
@@ -2433,6 +2493,35 @@ class AsExpr(Node):
         return f"AsExpr({self.expr} as {self.type_expr})"
 
 
+class FuncPtrRef(Node):
+    """`(*a)(params) -> ret` — a function-pointer value with explicit signature.
+
+    Used as the initializer of a pointer variable (e.g. `*void c = (*a)(int) -> int`),
+    where the declared LLVM/storage type stays `void*` but semantic analysis and
+    the LSP track the call signature `fn(int) -> int`.
+    """
+
+    __slots__ = (
+        "_token",
+        "func_name",
+        "inferred_type",
+        "meta",
+        "param_types",
+        "ret_type",
+    )
+
+    def __init__(self, func_name: str, param_types: list[str], ret_type: str, token=None):
+        self.func_name = func_name
+        self.param_types = param_types
+        self.ret_type = ret_type
+        self._token = token
+        self.inferred_type = None
+        self.meta = None
+
+    def __repr__(self):
+        return f"FuncPtrRef((*{self.func_name})({', '.join(self.param_types)}) -> {self.ret_type})"
+
+
 class BorrowExpr(Node):
     """`borrow x` or `borrow mut x` — create a reference to x.
 
@@ -2925,6 +3014,13 @@ _TYPE_NAMES = set(INT_TYPE_INFO) | {
 
 
 def _looks_like_type(tokens, pos):
+    # Prefix pointer sugar: `*void c = ...` is a declaration just like `void* c`.
+    if pos < len(tokens) and tokens[pos].type == TokenType.STAR:
+        return _looks_like_type(tokens, pos + 1) or (
+            pos + 1 < len(tokens)
+            and tokens[pos + 1].type == TokenType.IDENTIFIER
+            and tokens[pos + 1].value in _TYPE_NAMES
+        )
     if pos >= len(tokens) or tokens[pos].type != TokenType.IDENTIFIER:
         return False
     i = pos
@@ -2982,11 +3078,41 @@ def _type_to_str(t: str | tuple) -> str:
     return t
 
 
+def _parse_fn_params(tokens: list[Token], pos: int):
+    """Parse `(p1, p2, ...)` as a function-pointer parameter type list."""
+    if pos >= len(tokens) or tokens[pos].type != TokenType.LPAREN:
+        return None, pos
+    i = pos + 1
+    params: list[str] = []
+    if i < len(tokens) and tokens[i].type == TokenType.RPAREN:
+        return params, i + 1
+    try:
+        while True:
+            p, i = parse_type(tokens, i)
+            params.append(_type_to_str(p) if isinstance(p, tuple) else p)
+            if i < len(tokens) and tokens[i].type == TokenType.COMMA:
+                i += 1
+                continue
+            break
+    except ParseError:
+        return None, pos
+    if i >= len(tokens) or tokens[i].type != TokenType.RPAREN:
+        return None, pos
+    return params, i + 1
+
+
 def parse_type(tokens: list[Token], pos: int):
     if pos >= len(tokens):
         raise ParseError("Expected type", None)
 
     tok = tokens[pos]
+    if tok.type == TokenType.STAR:
+        # `*void` is the declaration sugar for `void*`; with a
+        # `(*f)(args) -> ret` initializer, semantic lowers the variable to a
+        # real LLVM function pointer using that signature.
+        base_val, pos = parse_type(tokens, pos + 1)
+        base = _type_to_str(base_val) if isinstance(base_val, tuple) else base_val
+        return base + "*", pos
     if tok.type == TokenType.IDENTIFIER:
         assert tok.value is not None
         base = tok.value
@@ -3095,6 +3221,57 @@ def parse_var_decl(tokens: list[Token], pos: int):
     ), pos
 
 
+def parse_functionptr_decl(tokens: list[Token], pos: int):
+    """Parse `functionptr (*c)(p1, p2) -> ret [= target]` into a VarDecl.
+
+    The variable `c` is declared directly as a function pointer with the
+    signature `(p1, p2) -> ret`.  Its canonical type is `fn(p1, p2) -> ret`,
+    so both LLVM (a real `ret(*)(p1, p2)` alloca) and the LSP track it as a
+    function pointer.  A bare declaration needs no initializer; an initializer
+    names an existing function of the same signature (e.g. `= add`).
+    """
+    tok = tokens[pos]
+    if tok.type != TokenType.KEYWORD or tok.value != "functionptr":
+        raise ParseError('Expected "functionptr"', tok)
+    i = pos + 1
+    if (
+        i + 3 >= len(tokens)
+        or tokens[i].type != TokenType.LPAREN
+        or tokens[i + 1].type != TokenType.STAR
+        or tokens[i + 2].type != TokenType.IDENTIFIER
+        or tokens[i + 3].type != TokenType.RPAREN
+    ):
+        raise ParseError('Expected "(*name)" after "functionptr"', tok)
+    name_tok = tokens[i + 2]
+    name = name_tok.value
+    assert name is not None
+    i += 4
+    try:
+        params, i = _parse_fn_params(tokens, i)
+        if params is None or i >= len(tokens) or tokens[i].type != TokenType.RETURNTYPE:
+            raise ParseError(
+                'Expected "(params) -> return_type" in functionptr declaration', tok
+            )
+        ret_val, i = parse_type(tokens, i + 1)
+    except ParseError:
+        raise ParseError(
+            'Expected "(params) -> return_type" in functionptr declaration', tok
+        )
+    ret = _type_to_str(ret_val) if isinstance(ret_val, tuple) else ret_val
+    init = None
+    if i < len(tokens) and tokens[i].type == TokenType.EQUAL:
+        init, i = parse_expression(tokens, i + 1)
+    _expect_newline(tokens, i, tok)
+    return VarDecl(
+        name,
+        fn_type_str(params, ret),
+        init,
+        is_const=False,
+        token=tok,
+        name_token=name_tok,
+    ), i
+
+
 def parse_defer(tokens: list[Token], pos: int):
     tok = tokens[pos]  # 'defer'
     pos += 1
@@ -3197,8 +3374,15 @@ def parse_statement(tokens: list[Token], pos: int):
     if tok.type == TokenType.KEYWORD and tok.value == "defer":
         return parse_defer(tokens, pos)
 
-    if tok.type == TokenType.IDENTIFIER:
-        if tok.value in _TYPE_NAMES or _looks_like_type(tokens, pos):
+    if tok.type == TokenType.KEYWORD and tok.value == "functionptr":
+        return parse_functionptr_decl(tokens, pos)
+
+    if tok.type == TokenType.IDENTIFIER or tok.type == TokenType.STAR:
+        if (
+            tok.type == TokenType.STAR
+            or tok.value in _TYPE_NAMES
+            or _looks_like_type(tokens, pos)
+        ):
             try:
                 return parse_var_decl(tokens, pos)
             except TernaryParseError:

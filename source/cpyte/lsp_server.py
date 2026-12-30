@@ -1,3 +1,5 @@
+"""Expose Cpyte parsing and semantic information through the language-server protocol."""
+
 import asyncio
 import logging
 import os
@@ -122,6 +124,7 @@ _KEYWORDS = [
     "override",
     "sealed",
     "dataclass",
+    "functionptr",
     "property",
     "get",
     "set",
@@ -199,6 +202,7 @@ _KEYWORD_DESC = {
     "override": "Override a parent class method",
     "sealed": "Declare a monomorphic class (static dispatch, no vtable)",
     "dataclass": "Auto-generate __init__/__eq__/__str__ for a class",
+    "functionptr": "Declare a typed function pointer: functionptr (*c)(args) -> ret",
     "property": "Define a property with get/set accessors",
     "get": "Property getter accessor",
     "set": "Property setter accessor",

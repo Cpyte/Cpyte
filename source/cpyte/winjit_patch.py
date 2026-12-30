@@ -1,3 +1,5 @@
+"""Patch Windows GNU/LLVM JIT objects for relocations MCJIT cannot resolve."""
+
 # Windows MinGW GNU JIT reloc fixer.
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+"""Format Cpyte source while preserving its syntax tree and comments."""
+
 import re as _re
 from dataclasses import dataclass, field
 
@@ -11,6 +13,8 @@ class FormatError(Exception):
 
 @dataclass
 class FormatResult:
+    """Formatted text, parser/formatter diagnostics, and parsed source metadata."""
+
     formatted: str
     errors: list = field(default_factory=list)
     comment_count: int = 0
@@ -312,6 +316,9 @@ class _Formatter:
             return f"({node.type_expr})({self._expr(node.expr)})"
         if isinstance(node, astparse.AsExpr):
             return f"{self._expr(node.expr)} as {node.type_expr}"
+        if isinstance(node, astparse.FuncPtrRef):
+            params = ", ".join(node.param_types)
+            return f"(*{node.func_name})({params}) -> {node.ret_type}"
         if isinstance(node, astparse.NewExpr):
             text = f"new {node.type_expr}"
             if node.size is not None:
@@ -359,7 +366,13 @@ class _Formatter:
     def _emit_vardecl(self, node, level: int):
         text = node.name
         if node.var_type:
-            if getattr(node, "is_const", False):
+            from .fnptr import parse_fn_type_str
+
+            parts = parse_fn_type_str(node.var_type)
+            if parts is not None:
+                params, ret = parts
+                text = f"functionptr (*{text})({', '.join(params)}) -> {ret}"
+            elif getattr(node, "is_const", False):
                 text = f"{node.var_type} ({text})"
             else:
                 text = f"{node.var_type} {text}"
@@ -655,6 +668,7 @@ _STATEMENT_HANDLERS = {
 def format_source(
     source: str, tab_size: int = 4, enable_extensions: bool = True
 ) -> FormatResult:
+    """Return canonical source text, rejecting output that changes the AST."""
     normalized = source.replace("\r\n", "\n")
     comments = _scan_comments(normalized)
 

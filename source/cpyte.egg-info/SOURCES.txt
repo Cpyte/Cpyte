@@ -14,6 +14,7 @@ source/cpyte/compiling.py
 source/cpyte/elf2sef.py
 source/cpyte/extension_hooks.py
 source/cpyte/floats_runtime.c
+source/cpyte/fnptr.py
 source/cpyte/formatter.py
 source/cpyte/gc_runtime.c
 source/cpyte/gc_runtime_addition.c
@@ -31,9 +32,12 @@ source/cpyte/package_manifest.py
 source/cpyte/runpy_runtime.c
 source/cpyte/runtime.c
 source/cpyte/runtime_scorpion.c
+source/cpyte/runtime_uefi.c
 source/cpyte/scorpion_abi.py
 source/cpyte/sef.py
 source/cpyte/semantic_analasis.py
+source/cpyte/uefi_abi.py
+source/cpyte/uefi_image.py
 source/cpyte/ugc.h
 source/cpyte/ui.py
 source/cpyte/update_check.py
@@ -52,3 +56,4 @@ test/test_opreof_proofs.py
 test/test_scorpion_abi.py
 test/test_scorpion_dl.py
 test/test_sef_tools.py
+test/test_uefi.py

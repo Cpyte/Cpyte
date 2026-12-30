@@ -1,3 +1,10 @@
+"""Prepare and execute LLVM modules for supported Cpyte targets.
+
+The module connects emitted IR to target machines and native runtimes. It
+provides JIT, ahead-of-time, and Scorpion execution paths while delegating C
+compilation and object linking to :mod:`cpyte.linker`.
+"""
+
 import ctypes
 import ctypes.util
 import os
@@ -873,7 +880,7 @@ def _runtime_input_big():
     return _bigint_from_str_cb(line.strip().encode("utf-8"))
 
 
-def optimize(mod, opt_level=3, opt_size=False):
+def optimize(mod, opt_level=3, opt_size=False, target_machine=None):
     from llvmlite import binding
 
     binding.initialize_native_target()
@@ -884,7 +891,8 @@ def optimize(mod, opt_level=3, opt_size=False):
 
     ctx = CompilerContext(optimization_level=opt_level, llvm_module=mod)
     mod = get_global_hook_dispatcher().optimize_module(mod, ctx)
-    target_machine = make_target_machine(opt=0 if opt_level <= 0 else opt_level)
+    if target_machine is None:
+        target_machine = make_target_machine(opt=0 if opt_level <= 0 else opt_level)
 
     if opt_size:
         # -OSize: optimize purely for code size, completely ignoring speed.
@@ -1473,6 +1481,7 @@ def run_jit(
     pic=False,
     use_native_eh=False,
 ):
+    """Optimize and execute an LLVM module in the current process."""
     module, src_files_auto = _maybe_compile(module, use_native_eh=use_native_eh)
     if src_files_auto is not None:
         src_files = src_files_auto
@@ -2106,6 +2115,7 @@ def run_aot(
     lto=False,
     frameworks=None,
 ):
+    """Compile an LLVM module and its native dependencies into an output file."""
     if pic is None:
         pic = _host_default_pic()
     llvm_ir = str(module)
@@ -2548,3 +2558,129 @@ def _elf_to_sef(elf_path, sef_output, flags=0):
 
     with open(sef_output, "wb") as f:
         f.write(out)
+
+
+# ── UEFI x86_64 PE32+ EFI application ────────────────────────────────────
+
+UEFI_TRIPLE = "x86_64-pc-windows-msvc"
+
+if getattr(sys, "frozen", False):
+    _RUNTIME_UEFI_C = os.path.join(
+        getattr(sys, "_MEIPASS", ""), "runtime_uefi.c"
+    )
+else:
+    _RUNTIME_UEFI_C = os.path.join(os.path.dirname(__file__), "runtime_uefi.c")
+
+
+def _find_uefi_cc():
+    """Locate a clang that can emit `x86_64-pc-windows-msvc` COFF objects."""
+    import shutil
+
+    for name in ("clang", "clang-23", "clang-22", "clang-21", "clang-20"):
+        cc = shutil.which(name)
+        if not cc:
+            continue
+        r = subprocess.run(
+            [cc, "-target", UEFI_TRIPLE, "-S", "-emit-llvm", "-x", "c", "-", "-o", "-"],
+            input="int probe(void) { return 42; }\n",
+            capture_output=True,
+            text=True,
+        )
+        if r.returncode == 0 and "define" in r.stdout:
+            return cc
+    return None
+
+
+def _find_lld_link():
+    import shutil
+
+    for name in ("lld-link", "lld-link-23", "lld-link-22", "lld-link-21", "lld-link-20", "lld"):
+        path = shutil.which(name)
+        if path:
+            return path
+    return None
+
+
+def run_uefi(module, output="program.efi", opt_level=3, src_files=None):
+    """Compile a `#uefi` cpyte module into a PE32+ EFI application.
+
+    Requires clang (with the x86_64 Windows target) and lld-link.  No hosted
+    libc, GC, GMP/MPFR or startup objects are linked: the only C source is the
+    compact freestanding `runtime_uefi.c`.  The emitted `efi_main` entry uses
+    the Win64 calling convention, matching the UEFI x86_64 ABI.
+    """
+    from llvmlite import binding
+
+    binding.initialize_all_targets()
+    binding.initialize_all_asmprinters()
+    binding.initialize_native_asmparser()
+
+    cc = _find_uefi_cc()
+    if not cc:
+        raise RuntimeError(
+            "UEFI x86_64 target requires clang with `-target x86_64-pc-windows-msvc`"
+        )
+    linker = _find_lld_link()
+    if not linker:
+        raise RuntimeError("UEFI x86_64 target requires lld-link")
+
+    llvm_ir = str(module)
+    mod = binding.parse_assembly(llvm_ir)
+    mod.verify()
+
+    target = binding.Target.from_triple(UEFI_TRIPLE)
+    target_machine = target.create_target_machine(
+        codemodel="small", reloc="default", opt=opt_level
+    )
+    mod = optimize(mod, opt_level, target_machine=target_machine)
+    mod.verify()
+
+    base = output.rsplit(".", 1)[0] if "." in os.path.basename(output) else output
+    obj_file = base + ".o"
+    with open(obj_file, "wb") as f:
+        f.write(target_machine.emit_object(mod))
+
+    objs = [obj_file]
+    compile_jobs = list(src_files or [])
+
+    runtime_obj = base + ".uefi_runtime.o"
+    compile_jobs.append(_RUNTIME_UEFI_C)
+
+    for idx, src in enumerate(compile_jobs):
+        out_obj = runtime_obj if src == _RUNTIME_UEFI_C else src.rsplit(".", 1)[0] + ".o"
+        cmd = [
+            cc,
+            "-masm=att",
+            "-target",
+            UEFI_TRIPLE,
+            "-ffreestanding",
+            "-fno-stack-protector",
+            "-fno-builtin",
+            "-O2",
+            "-c",
+            "-o",
+            out_obj,
+            src,
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(
+                f"error compiling {os.path.basename(src)}: {format_cc_diag(r.stderr)}"
+            )
+        if out_obj not in objs:
+            objs.append(out_obj)
+
+    link_cmd = [
+        linker,
+        "/subsystem:efi_application",
+        "/entry:efi_main",
+        "/dll",
+        "/nodefaultlib",
+        "/machine:x64",
+        "/out:" + output,
+        *objs,
+    ]
+    r = subprocess.run(link_cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"error linking EFI image: {format_cc_diag(r.stderr)}")
+    return output

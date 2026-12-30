@@ -1,3 +1,5 @@
+"""Tokenize Cpyte source, including indentation and extension syntax."""
+
 from enum import Enum, auto
 
 
@@ -121,6 +123,7 @@ _BASE_KEYWORDS = {
     "protocol",
     "dataclass",
     "as",
+    "functionptr",
 }
 
 # Additional keywords registered by packages
@@ -631,6 +634,8 @@ class _LineLexer:
 
 
 class Lexer:
+    """Convert source text into tokens with source positions and block layout."""
+
     def __init__(
         self,
         source: str,
@@ -881,6 +886,7 @@ class Lexer:
         return i, i + 1
 
     def get_tokens(self) -> list[Token]:
+        """Return tokens after applying enabled extension lexer hooks."""
         if self.enable_extensions:
             from .extension_hooks import get_global_hook_dispatcher
 

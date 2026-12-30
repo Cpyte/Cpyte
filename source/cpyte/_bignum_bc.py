@@ -1,3 +1,5 @@
+"""Embedded LLVM bitcode for the arbitrary-precision integer runtime."""
+
 import base64
 import zlib
 

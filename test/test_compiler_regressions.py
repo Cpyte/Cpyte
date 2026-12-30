@@ -1337,6 +1337,69 @@ def test_type_alias_rejects_non_type_targets():
         assert any(expected in m for m in msgs), (src, msgs)
 
 
+def test_functionptr_declaration_and_indirect_call():
+    src = """
+def add(a: int, b: int) -> int:
+    return a + b
+
+def main() -> int:
+    functionptr (*c)(int, int) -> int = add
+    c = add
+    return c(3, 4) + (*c)(5, 6)
+"""
+    ir = compile_program(src)
+    assert "alloca i32 (i32, i32)*" in ir
+    assert "call i32 %" in ir
+    assert format_source(src).errors == []
+
+    # The declared signature must match the target function.
+    from cpyte.semantic_analasis import SemanticAnalyzer
+
+    bad = src.replace("functionptr (*c)(int, int) -> int = add", "functionptr (*c)(int, str) -> int = add")
+    analyzer = SemanticAnalyzer(bad)
+    assert not analyzer.analyze(parse_file(Lexer(bad).get_tokens())[0])
+    assert any(
+        "cannot be initialized with" in d.message
+        for d in analyzer.reporter.diagnostics
+    )
+
+
+def test_uefi_abi_and_entry_emission():
+    src = """#uefi
+
+def bump(x: int) -> int:
+    return x + 1
+
+def main() -> int:
+    functionptr (*f)(int) -> int = bump
+    uefi_print("HELLO")
+    return f(41) + EFI_SUCCESS
+"""
+    from cpyte import mainpie
+
+    src, uefi = mainpie._detect_uefi(src)
+    assert uefi
+    parsed, generics = mainpie._compile(
+        src, uefi=True, no_gc=True, enable_extensions=False
+    )
+    module, _ = mainpie._emit(
+        parsed,
+        generic_instantiations=generics,
+        no_userspace=True,
+        no_gc=True,
+        uefi=True,
+        enable_extensions=False,
+    )
+    ir = str(module)
+    llvm.parse_assembly(ir).verify()
+    assert 'define win64cc i32 @"efi_main"' in ir
+    assert '@"__cpyte_uefi_image"' in ir and '@"__cpyte_uefi_system_table"' in ir
+    assert "call win64cc" in ir
+    assert '@"uefi_print"' in ir and '@"uefi_exit_boot_services"' in ir
+    assert "printf" not in ir and '@"gc_init"' not in ir
+    assert format_source(src).errors == []
+
+
 if __name__ == "__main__":
     test_extensions_disabled_api()
     test_runtime_hook_legacy_signature_is_supported_with_notice()
@@ -1374,4 +1437,6 @@ if __name__ == "__main__":
     test_top_level_globals_are_module_globals()
     test_type_aliases_and_small_integer_types_compile()
     test_type_alias_rejects_non_type_targets()
+    test_functionptr_declaration_and_indirect_call()
+    test_uefi_abi_and_entry_emission()
     print("Compiler regression tests passed.")

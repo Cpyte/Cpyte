@@ -1,3 +1,5 @@
+"""Resolve C imports and translate C declarations into Cpyte symbols."""
+
 import ast
 import ctypes
 import os

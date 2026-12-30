@@ -56,4 +56,3 @@ test/test_opreof_proofs.py
 test/test_scorpion_abi.py
 test/test_scorpion_dl.py
 test/test_sef_tools.py
-test/test_uefi.py

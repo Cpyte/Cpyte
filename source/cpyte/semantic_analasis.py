@@ -1946,6 +1946,28 @@ class SemanticAnalyzer:
                 and node.callee.obj.name == "super"
             ):
                 return self._infer_super_call(node)
+            if isinstance(node.callee, Attr):
+                obj_t = self._infer_type(node.callee.obj)
+                if obj_t:
+                    lookup_t = obj_t.removesuffix("*")
+                    struct_sym = self.current_scope.lookup(lookup_t)
+                    if (
+                        struct_sym
+                        and struct_sym.kind in ("struct", "class")
+                        and struct_sym.node
+                    ):
+                        fields = (
+                            self._collect_class_fields(struct_sym.node)
+                            if struct_sym.kind == "class"
+                            else struct_sym.node.fields
+                        )
+                        field = next(
+                            (field for field in fields if field.name == node.callee.name),
+                            None,
+                        )
+                        if field is not None and is_fn_type(field.type_expr):
+                            node.callee.inferred_type = field.type_expr
+                            return self._infer_indirect_call(node, field.type_expr)
             # Indirect call through a function pointer: `c(args)` or `(*c)(args)`.
             fp_node = node.callee
             if isinstance(fp_node, Deref):
@@ -5157,6 +5179,9 @@ class SemanticAnalyzer:
                 )
                 if struct_sym and struct_sym.kind == "struct" and struct_sym.node:
                     for field in struct_sym.node.fields:
+                        if field.name == node.target.name and is_fn_type(field.type_expr):
+                            self._check_fnptr_init(node.value, field.type_expr, node)
+                            break
                         if (
                             field.name == node.target.name
                             and val_type is not None

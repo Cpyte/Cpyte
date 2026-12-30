@@ -7071,10 +7071,12 @@ class LLVM:
         fp_callee = node.callee
         if isinstance(fp_callee, Deref):
             fp_callee = fp_callee.operand
-        if isinstance(fp_callee, Variable) and (
-            is_fn_type(getattr(fp_callee, "inferred_type", None))
-            or is_fn_type(self.local_types.get(fp_callee.name))
-            or is_fn_type(self._global_var_types.get(fp_callee.name))
+        if is_fn_type(getattr(fp_callee, "inferred_type", None)) or (
+            isinstance(fp_callee, Variable)
+            and (
+                is_fn_type(self.local_types.get(fp_callee.name))
+                or is_fn_type(self._global_var_types.get(fp_callee.name))
+            )
         ):
             return self._emit_indirect_call(node, fp_callee)
 

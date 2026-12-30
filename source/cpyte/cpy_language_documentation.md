@@ -490,6 +490,23 @@ Structs can declare generic parameters, for example `struct Box<T>:`. Fields
 need explicit types; a field type cannot be inferred from an initializer
 because struct fields are declarations, not initialized statements.
 
+Function pointers can be stored in fields and called through the struct value:
+
+```cpy
+def double_it(x: int) -> int:
+    return x * 2
+
+struct Callback:
+    functionptr (*invoke)(int) -> int
+
+def main() -> int:
+    Callback* callback = new Callback
+    callback.invoke = double_it
+    int result = callback.invoke(21)
+    print(result)
+    return 0
+```
+
 ### Classes, inheritance, and methods
 
 ```cpy

@@ -1965,6 +1965,14 @@ def parse_struct_def(tokens: list[Token], pos: int):
         TokenType.DEDENT,
         TokenType.EOF,
     ):
+        if tokens[pos].type == TokenType.KEYWORD and tokens[pos].value == "functionptr":
+            declaration, pos = parse_functionptr_decl(tokens, pos)
+            fields.append(
+                Field(declaration.name, declaration.var_type, token=declaration._token)
+            )
+            if pos < len(tokens) and tokens[pos].type == TokenType.NEWLINE:
+                pos += 1
+            continue
         field_type, pos = parse_type(tokens, pos)
         if pos >= len(tokens):
             raise ParseError("Expected field name", None)

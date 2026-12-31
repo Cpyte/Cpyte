@@ -3460,6 +3460,17 @@ class SemanticAnalyzer:
                 sub_ast.append(ast_node)
             elif isinstance(ast_node, FuncDef):
                 sub_ast.append(ast_node)
+            elif isinstance(ast_node, VarDecl):
+                # Imported module globals must reach codegen so their
+                # initializers run with the module's top-level statements.
+                sub_ast.append(ast_node)
+                if ast_node.is_const and not self.globals.lookup_local(
+                    ast_node.name
+                ):
+                    self.globals.define(
+                        ast_node.name,
+                        Symbol("const", ast_node.var_type, ast_node),
+                    )
             elif isinstance(ast_node, StructDef):
                 sub_ast.append(ast_node)
                 existing = self.globals.lookup_local(ast_node.name)

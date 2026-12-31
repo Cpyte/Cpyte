@@ -131,6 +131,42 @@ def test_integer_pointer_arithmetic():
     )
 
 
+def test_imported_module_constants_and_globals_reach_codegen():
+    with tempfile.TemporaryDirectory() as root:
+        module_path = Path(root) / "lib.cpy"
+        main_path = Path(root) / "main.cpy"
+        module_path.write_text(
+            "uint64 (BIT) = 0x8000000000000000\n"
+            "int G = 5\n"
+            "public def f(x: uint64) -> bool:\n"
+            "    return (x & BIT) != 0\n"
+            "public def g() -> int:\n"
+            "    return G\n"
+        )
+        source = (
+            'import "lib.cpy"\n'
+            "public main() -> uint64:\n"
+            "    return BIT\n"
+        )
+        main_path.write_text(source)
+        parsed, generics, _ = parse_and_analyze(
+            source, filepath=str(main_path), enable_extensions=False
+        )
+        module, _, _ = emit_program(
+            parsed,
+            generic_instantiations=generics,
+            enable_extensions=False,
+        )
+        ir_text = str(module)
+        llvm.parse_assembly(ir_text).verify()
+
+        assert "__global_G" in ir_text
+        assert "__cpyte_const_init" in ir_text
+        assert 'define i1 @"f"' in ir_text
+        assert 'define i32 @"g"' in ir_text
+        assert "store i32 5" in ir_text
+
+
 def test_typed_pointer_arithmetic_uses_gep():
     ir = compile_program(
         "public helper(p: int*) -> int*:\n"
@@ -1444,6 +1480,7 @@ if __name__ == "__main__":
     test_hook_failures_warn_by_default_and_are_hard_in_strict_mode()
     test_missing_hook_file_is_always_a_hard_error()
     test_integer_pointer_arithmetic()
+    test_imported_module_constants_and_globals_reach_codegen()
     test_typed_pointer_arithmetic_uses_gep()
     test_invalid_pointer_arithmetic_is_rejected()
     test_invalid_hex_literal_is_lexer_error()

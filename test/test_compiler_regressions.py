@@ -1364,6 +1364,44 @@ def main() -> int:
     )
 
 
+def test_functionptr_named_args_in_args_section():
+    src = """
+def add(a: int, b: int) -> int:
+    return a + b
+
+struct Callbacks:
+    functionptr (*binary)(left: int, right: int) -> int
+
+def main() -> int:
+    functionptr (*c)(left: int, right: int) -> int = add
+    *void sugar = (*add)(lhs: int, rhs: int) -> int
+    Callbacks* table = new Callbacks
+    table.binary = add
+    return c(3, 4) + sugar(5, 6) + table.binary(7, 8)
+"""
+    ir = compile_program(src)
+    assert "alloca i32 (i32, i32)*" in ir
+    formatted = format_source(src)
+    assert formatted.errors == [], formatted.errors
+    for line in (
+        "functionptr (*c)(left: int, right: int) -> int = add",
+        "(*add)(lhs: int, rhs: int) -> int",
+        "functionptr (*binary)(left: int, right: int) -> int",
+    ):
+        assert line in formatted.formatted, formatted.formatted
+    assert format_source(formatted.formatted).errors == []
+
+    from cpyte.semantic_analasis import SemanticAnalyzer
+
+    bad = src.replace("(left: int, right: int) -> int = add", "(left: int, right: str) -> int = add")
+    analyzer = SemanticAnalyzer(bad)
+    assert not analyzer.analyze(parse_file(Lexer(bad).get_tokens())[0])
+    assert any(
+        "cannot be initialized with" in d.message
+        for d in analyzer.reporter.diagnostics
+    )
+
+
 def test_uefi_abi_and_entry_emission():
     src = """#uefi
 
@@ -1438,5 +1476,6 @@ if __name__ == "__main__":
     test_type_aliases_and_small_integer_types_compile()
     test_type_alias_rejects_non_type_targets()
     test_functionptr_declaration_and_indirect_call()
+    test_functionptr_named_args_in_args_section()
     test_uefi_abi_and_entry_emission()
     print("Compiler regression tests passed.")

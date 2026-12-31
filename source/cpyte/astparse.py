@@ -629,15 +629,16 @@ def _try_parse_fnptr_ref(tokens: list[Token], pos: int):
     i = pos + 4
     if i >= len(tokens) or tokens[i].type != TokenType.LPAREN:
         return None, pos
+    names: list[str | None] = []
     try:
-        params, i = _parse_fn_params(tokens, i)
+        params, i = _parse_fn_params(tokens, i, names)
         if params is None or i >= len(tokens) or tokens[i].type != TokenType.RETURNTYPE:
             return None, pos
         ret_val, i = parse_type(tokens, i + 1)
     except ParseError:
         return None, pos
     ret = _type_to_str(ret_val) if isinstance(ret_val, tuple) else ret_val
-    return FuncPtrRef(func_name, params, ret, token=tok), i
+    return FuncPtrRef(func_name, params, ret, token=tok, param_names=names), i
 
 
 def _parse_atom(tokens: list[Token], pos: int):
@@ -1968,7 +1969,12 @@ def parse_struct_def(tokens: list[Token], pos: int):
         if tokens[pos].type == TokenType.KEYWORD and tokens[pos].value == "functionptr":
             declaration, pos = parse_functionptr_decl(tokens, pos)
             fields.append(
-                Field(declaration.name, declaration.var_type, token=declaration._token)
+                Field(
+                    declaration.name,
+                    declaration.var_type,
+                    token=declaration._token,
+                    param_names=declaration.param_names,
+                )
             )
             if pos < len(tokens) and tokens[pos].type == TokenType.NEWLINE:
                 pos += 1
@@ -2312,6 +2318,7 @@ class VarDecl(Node):
         "is_const",
         "name",
         "name_token",
+        "param_names",
         "var_type",
     )
 
@@ -2323,6 +2330,7 @@ class VarDecl(Node):
         is_const: bool = False,
         token=None,
         name_token=None,
+        param_names=None,
     ):
         self.name = name
         self.var_type = var_type
@@ -2330,6 +2338,7 @@ class VarDecl(Node):
         self.is_const = is_const
         self._token = token
         self.name_token = name_token if name_token is not None else token
+        self.param_names = param_names
 
     def __repr__(self):
         return f"VarDecl({self.name}: {self.var_type} = {self.init}, const={self.is_const})"
@@ -2514,15 +2523,24 @@ class FuncPtrRef(Node):
         "func_name",
         "inferred_type",
         "meta",
+        "param_names",
         "param_types",
         "ret_type",
     )
 
-    def __init__(self, func_name: str, param_types: list[str], ret_type: str, token=None):
+    def __init__(
+        self,
+        func_name: str,
+        param_types: list[str],
+        ret_type: str,
+        token=None,
+        param_names=None,
+    ):
         self.func_name = func_name
         self.param_types = param_types
         self.ret_type = ret_type
         self._token = token
+        self.param_names = param_names
         self.inferred_type = None
         self.meta = None
 
@@ -2623,12 +2641,13 @@ class StructDef(Node):
 
 
 class Field(Node):
-    __slots__ = ("_token", "name", "type_expr")
+    __slots__ = ("_token", "name", "param_names", "type_expr")
 
-    def __init__(self, name: str, type_expr, token=None):
+    def __init__(self, name: str, type_expr, token=None, param_names=None):
         self.name = name
         self.type_expr = type_expr
         self._token = token
+        self.param_names = param_names
 
     def __repr__(self):
         return f"Field({self.name}: {self.type_expr})"
@@ -3086,8 +3105,15 @@ def _type_to_str(t: str | tuple) -> str:
     return t
 
 
-def _parse_fn_params(tokens: list[Token], pos: int):
-    """Parse `(p1, p2, ...)` as a function-pointer parameter type list."""
+def _parse_fn_params(tokens: list[Token], pos: int, names_out: list | None = None):
+    """Parse `(p1, p2, ...)` as a function-pointer parameter list.
+
+    Each entry may be a bare type (`int`, `void*`, ...) or the traditional
+    named form `args1 : type`. Only the types are kept in the returned list
+    (the canonical signature is `fn(<types>) -> <ret>`); when ``names_out`` is
+    given, each entry's name (or ``None`` for a bare type) is appended there
+    so the formatter can preserve the written parameter names.
+    """
     if pos >= len(tokens) or tokens[pos].type != TokenType.LPAREN:
         return None, pos
     i = pos + 1
@@ -3096,8 +3122,18 @@ def _parse_fn_params(tokens: list[Token], pos: int):
         return params, i + 1
     try:
         while True:
+            name = None
+            if (
+                i + 1 < len(tokens)
+                and tokens[i].type == TokenType.IDENTIFIER
+                and tokens[i + 1].type == TokenType.COLON
+            ):
+                name = tokens[i].value
+                i += 2
             p, i = parse_type(tokens, i)
             params.append(_type_to_str(p) if isinstance(p, tuple) else p)
+            if names_out is not None:
+                names_out.append(name)
             if i < len(tokens) and tokens[i].type == TokenType.COMMA:
                 i += 1
                 continue
@@ -3230,11 +3266,12 @@ def parse_var_decl(tokens: list[Token], pos: int):
 
 
 def parse_functionptr_decl(tokens: list[Token], pos: int):
-    """Parse `functionptr (*c)(p1, p2) -> ret [= target]` into a VarDecl.
+    """Parse `functionptr (*c)(args1: t1, args2: t2) -> ret [= target]` into a VarDecl.
 
     The variable `c` is declared directly as a function pointer with the
-    signature `(p1, p2) -> ret`.  Its canonical type is `fn(p1, p2) -> ret`,
-    so both LLVM (a real `ret(*)(p1, p2)` alloca) and the LSP track it as a
+    signature `(t1, t2) -> ret` (named `args1: t1` entries and bare type
+    entries are both accepted). Its canonical type is `fn(t1, t2) -> ret`,
+    so both LLVM (a real `ret(*)(t1, t2)` alloca) and the LSP track it as a
     function pointer.  A bare declaration needs no initializer; an initializer
     names an existing function of the same signature (e.g. `= add`).
     """
@@ -3254,8 +3291,9 @@ def parse_functionptr_decl(tokens: list[Token], pos: int):
     name = name_tok.value
     assert name is not None
     i += 4
+    names: list[str | None] = []
     try:
-        params, i = _parse_fn_params(tokens, i)
+        params, i = _parse_fn_params(tokens, i, names)
         if params is None or i >= len(tokens) or tokens[i].type != TokenType.RETURNTYPE:
             raise ParseError(
                 'Expected "(params) -> return_type" in functionptr declaration', tok
@@ -3277,6 +3315,7 @@ def parse_functionptr_decl(tokens: list[Token], pos: int):
         is_const=False,
         token=tok,
         name_token=name_tok,
+        param_names=names,
     ), i
 
 

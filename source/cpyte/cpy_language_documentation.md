@@ -490,22 +490,29 @@ Structs can declare generic parameters, for example `struct Box<T>:`. Fields
 need explicit types; a field type cannot be inferred from an initializer
 because struct fields are declarations, not initialized statements.
 
-Function pointers can be stored in fields and called through the struct value:
+Function pointers can be stored in variables or struct fields and called directly:
 
 ```cpy
-def double_it(x: int) -> int:
-    return x * 2
+def add(left: int, right: int) -> int:
+    return left + right
 
 struct Callback:
-    functionptr (*invoke)(int) -> int
+    functionptr (*invoke)(left: int, right: int) -> int
 
 def main() -> int:
+    functionptr (*fn)(left: int, right: int) -> int = add
     Callback* callback = new Callback
-    callback.invoke = double_it
-    int result = callback.invoke(21)
+    callback.invoke = add
+    int result = fn(20, 1) + callback.invoke(21, 0)
     print(result)
     return 0
 ```
+
+The `(...)` args section accepts traditional `name: type` parameters, bare
+types (`(int, int)`), or a mix of both. Only the parameter types form the
+canonical function-pointer signature (`fn(int, int) -> int`), so the names are
+documentation for readers and the formatter preserves them. A variable may also
+be declared as `*void c = (*add)(left: int, right: int) -> int`.
 
 ### Classes, inheritance, and methods
 

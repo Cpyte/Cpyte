@@ -317,7 +317,9 @@ class _Formatter:
         if isinstance(node, astparse.AsExpr):
             return f"{self._expr(node.expr)} as {node.type_expr}"
         if isinstance(node, astparse.FuncPtrRef):
-            params = ", ".join(node.param_types)
+            from .fnptr import fn_params_str
+
+            params = fn_params_str(node.param_types, node.param_names)
             return f"(*{node.func_name})({params}) -> {node.ret_type}"
         if isinstance(node, astparse.NewExpr):
             text = f"new {node.type_expr}"
@@ -366,12 +368,13 @@ class _Formatter:
     def _emit_vardecl(self, node, level: int):
         text = node.name
         if node.var_type:
-            from .fnptr import parse_fn_type_str
+            from .fnptr import fn_params_str, parse_fn_type_str
 
             parts = parse_fn_type_str(node.var_type)
             if parts is not None:
                 params, ret = parts
-                text = f"functionptr (*{text})({', '.join(params)}) -> {ret}"
+                args = fn_params_str(params, getattr(node, "param_names", None))
+                text = f"functionptr (*{text})({args}) -> {ret}"
             elif getattr(node, "is_const", False):
                 text = f"{node.var_type} ({text})"
             else:
@@ -422,13 +425,12 @@ class _Formatter:
         self._emit_simple(node, f"del {self._expr(node.target)}", level)
 
     def _emit_assert(self, node, level: int):
-        pad = "    " * level
         cond_str = self._expr(node.cond)
         if node.message:
             msg_str = self._expr(node.message)
-            self.result.append(f"{pad}assert {cond_str}, {msg_str}\n")
+            self._emit_simple(node, f"assert {cond_str}, {msg_str}", level)
         else:
-            self.result.append(f"{pad}assert {cond_str}\n")
+            self._emit_simple(node, f"assert {cond_str}", level)
 
     def _emit_exprstmt(self, node, level: int):
         self._emit_simple(node, self._expr(node.expr), level)
@@ -509,7 +511,16 @@ class _Formatter:
         self._emit_body(node.body, level + 1)
 
     def _emit_field(self, node, level: int):
-        self._emit_simple(node, f"{node.type_expr} {node.name}", level)
+        from .fnptr import fn_params_str, parse_fn_type_str
+
+        parts = parse_fn_type_str(node.type_expr)
+        if parts is not None:
+            params, ret = parts
+            args = fn_params_str(params, getattr(node, "param_names", None))
+            text = f"functionptr (*{node.name})({args}) -> {ret}"
+        else:
+            text = f"{node.type_expr} {node.name}"
+        self._emit_simple(node, text, level)
 
     def _emit_structdef(self, node, level: int):
         generic = f"<{', '.join(node.generic_params)}>" if node.generic_params else ""

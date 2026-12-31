@@ -54,6 +54,16 @@ def fn_type_str(params: list[str] | tuple[str, ...], ret: str) -> str:
     return f"fn({', '.join(params)}) -> {ret}"
 
 
+def fn_params_str(params, param_names=None) -> str:
+    """Render source-style function-pointer parameters, preserving names if given."""
+    if not param_names:
+        return ", ".join(params)
+    return ", ".join(
+        f"{name}: {ptype}" if name else ptype
+        for name, ptype in zip(param_names, params)
+    )
+
+
 def is_fn_type(t) -> bool:
     return isinstance(t, str) and t.startswith("fn(")
 

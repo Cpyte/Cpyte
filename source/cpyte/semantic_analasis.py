@@ -6341,7 +6341,8 @@ class SemanticAnalyzer:
         m = re.match(r"^(.*?)((?:(?:\[\d*\])|\*|&)+)$", type_name)
         if m is not None:
             return self._resolve_type_alias(m.group(1), _seen, _node) + m.group(2)
-        seen = set() if _seen is None else _seen
+        #Bruh this is so stupid I have to commit 3 times for a single feature.
+        seen = set() if _seen is None else set(_seen)
         if type_name in seen:
             self.error(
                 f"cyclic type alias involving `{type_name}`",

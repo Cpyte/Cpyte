@@ -5,6 +5,7 @@ imports, checks declarations and expressions, and reports source diagnostics
 without generating machine code.
 """
 
+import functools
 import hashlib
 import os
 import re
@@ -12,7 +13,61 @@ import subprocess
 import sys
 import tempfile
 
+# The LSP re-analyzes the edited document on every keystroke (debounced), while
+# imported modules rarely change. Cache a semantically stamped imported AST by
+# file version so repeat analyses replay only the cheap symbol registration.
+# Bounded to avoid growing without limit in long editor sessions.
+_IMPORTED_AST_CACHE: dict[tuple, list] = {}
+_IMPORTED_AST_CACHE_LIMIT = 256
 
+# Directory indexes for CPM package lookups, keyed by (path, mtime_ns) so a
+# new install/edit invalidates them automatically without a full workspace scan.
+_DIR_INDEX_CACHE: dict[tuple, object] = {}
+_DIR_INDEX_CACHE_LIMIT = 128
+
+
+def _dir_entries(path):
+    """Cached ``sorted(os.listdir(path))`` keyed by directory mtime."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    key = (path, st.st_mtime_ns)
+    cached = _DIR_INDEX_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        entries = sorted(os.listdir(path))
+    except OSError:
+        entries = []
+    if len(_DIR_INDEX_CACHE) >= _DIR_INDEX_CACHE_LIMIT:
+        _DIR_INDEX_CACHE.clear()
+    _DIR_INDEX_CACHE[key] = entries
+    return entries
+
+
+def _package_submodule_index(version_dir):
+    """Map ``<stem>.cpy`` basenames to paths under ``version_dir`` (cached)."""
+    try:
+        st = os.stat(version_dir)
+    except OSError:
+        return {}
+    key = ("submodules", version_dir, st.st_mtime_ns)
+    cached = _DIR_INDEX_CACHE.get(key)
+    if cached is not None:
+        return cached
+    found = {}
+    for rootd, _dirs, files in os.walk(version_dir):
+        for fname in files:
+            if fname.endswith(".cpy"):
+                found.setdefault(fname[:-4], []).append(os.path.join(rootd, fname))
+    if len(_DIR_INDEX_CACHE) >= _DIR_INDEX_CACHE_LIMIT:
+        _DIR_INDEX_CACHE.clear()
+    _DIR_INDEX_CACHE[key] = found
+    return found
+
+
+@functools.lru_cache(maxsize=1)
 def _get_multiarch():
     for cc in ("cc", "gcc", "clang"):
         try:
@@ -26,6 +81,7 @@ def _get_multiarch():
     return None
 
 
+@functools.lru_cache(maxsize=1)
 def _get_sdk_paths():
     """Auto-discover system include/SDK roots across macOS, Linux and Windows."""
     paths = []
@@ -1005,13 +1061,13 @@ class SemanticAnalyzer:
             if not os.path.isdir(cpm_root):
                 continue
 
-            for package_name, version_dir in iter_cpm_version_dirs(cpm_root):
+            for package_name, version_dir in iter_cpm_version_dirs(
+                cpm_root, imported_packages
+            ):
                 # Match on the base package name so import lookups (which use
                 # the final path segment, e.g. "json" for "@std/json") find it.
                 base_name = package_name.rsplit("/", 1)[-1]
 
-                if imported_packages is not None and base_name not in imported_packages:
-                    continue
                 if base_name in self._loaded_packages:
                     continue
 
@@ -3309,15 +3365,12 @@ class SemanticAnalyzer:
             else:
                 # no scope: search for a dir named pkg_name under any @group
                 # try common: scan for @*/pkg_name
-                try:
-                    for g in os.listdir(cpm_root):
-                        if g.startswith("@"):
-                            cand = os.path.join(cpm_root, g, pkg_name)
-                            if os.path.isdir(cand):
-                                pkg_dir = cand
-                                break
-                except OSError:
-                    pass
+                for g in _dir_entries(cpm_root):
+                    if g.startswith("@"):
+                        cand = os.path.join(cpm_root, g, pkg_name)
+                        if os.path.isdir(cand):
+                            pkg_dir = cand
+                            break
                 if pkg_dir is None:
                     # also allow flat pkg_name (non-scoped)
                     cand = os.path.join(cpm_root, pkg_name)
@@ -3330,7 +3383,7 @@ class SemanticAnalyzer:
             versions = sort_cpm_versions(
                 [
                     d
-                    for d in os.listdir(pkg_dir)
+                    for d in _dir_entries(pkg_dir)
                     if os.path.isdir(os.path.join(pkg_dir, d))
                 ]
             )
@@ -3359,10 +3412,7 @@ class SemanticAnalyzer:
                         if result:
                             self._register_import_symbols(result[0], node)
                         return True
-                found_any = []
-                for rootd, _dirs, files in os.walk(version_dir):
-                    if base + ".cpy" in files:
-                        found_any.append(os.path.join(rootd, base + ".cpy"))
+                found_any = _package_submodule_index(version_dir).get(base, [])
                 if len(found_any) == 1:
                     result = self._import_cpy(found_any[0], node)
                     if result:
@@ -3419,6 +3469,26 @@ class SemanticAnalyzer:
             self.error(f"file not found: `{module}`")
             return None
 
+        cache_key = (
+            real,
+            hashlib.sha256(source.encode("utf-8")).hexdigest(),
+            self._workspace_root or "",
+        )
+        # An unchanged imported module is already lexed, parsed and semantically
+        # stamped: replay only symbol registration instead of re-indexing the
+        # whole file on every edit to the importing document.
+        cached_ast = _IMPORTED_AST_CACHE.get(cache_key)
+        if cached_ast is not None:
+            return self._import_symbols_from_ast(cached_ast, real, node)
+
+        # An imported module may import CPM packages that declare parser-phase
+        # keywords/hooks. Load only those packages before lexing this file.
+        from .mainpie import _load_package_manifests_from_source, _source_package_names
+
+        transitive = _source_package_names(source)
+        if transitive:
+            _load_package_manifests_from_source(self._workspace_root, transitive)
+
         lex = Lexer(source)
         try:
             tokens = lex.get_tokens()
@@ -3443,6 +3513,13 @@ class SemanticAnalyzer:
             self.error(f"imported file `{module}` has semantic errors")
             return None
 
+        if len(_IMPORTED_AST_CACHE) >= _IMPORTED_AST_CACHE_LIMIT:
+            _IMPORTED_AST_CACHE.clear()
+        _IMPORTED_AST_CACHE[cache_key] = imported_ast
+        return self._import_symbols_from_ast(imported_ast, real, node)
+
+    def _import_symbols_from_ast(self, imported_ast, real, node):
+        """Replay symbol registration for an already analyzed imported AST."""
         # Extract public functions and structs
         symbols = {}
         sub_ast = []

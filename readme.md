@@ -1,4 +1,5 @@
-NOTICE: It seems cpyte has been going through a lot of changes, including the OOP work which was quite fabulous and python-like. I liked how the syntax changes very interestingly and made the language better. However, after a lot of experimentation and many breaking changes, I've decided that the syntax lock is now settled. The language is being stabilized, and development will slow down as we focus on reliability and polish instead of constant churn. After that, improvements will be delivered through the @std/improvements package with the extension hook framework.
+HAPPY NEW YEAR! It's 1/1/2027 here in Vietnam. Even though it's not Tet yet, it's still an exciting day for us! Wish cpyte luck!
+CUrrently, we have been adding lots of useful features like UEFI support, and function pointers (functionptr (*c)(args) -> ret) and also "..." varagrs!
 
 Check out the official documentation [here](https://gitea.5gnew.io.vn/Cpyte-Project/Cpyte/src/branch/main/source/cpyte/cpy_language_documentation.md).
 

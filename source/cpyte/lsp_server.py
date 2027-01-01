@@ -35,6 +35,7 @@ from .astparse import (
 )
 from .clib import _BUILTIN_LIB_HEADERS
 from .formatter import format_source
+from .fnptr import fn_params_str, is_fn_type, parse_fn_type_str
 from .int_types import INT_TYPE_INFO, human_readable_int_type
 from .lexar import Lexer, LexerError, TokenType, get_keywords
 from .package_manifest import cpm_module_roots, iter_cpm_version_dirs
@@ -58,6 +59,32 @@ def _fmt_params(params, const_params=None):
     return ", ".join(
         f"({n}): {t}" if n in cvs else f"{n}: {t}" for n, t in params.items()
     )
+
+
+def _fn_sig_label(name, type_name, param_names=None):
+    """Render a callable/function-pointer signature label for hover/signature help."""
+    parts = parse_fn_type_str(type_name or "")
+    if parts is None:
+        return None
+    params, ret = parts
+    if param_names and len(param_names) == len(params):
+        rendered = fn_params_str(params, param_names)
+    else:
+        rendered = ", ".join(params)
+    return f"{name}({rendered}) -> {ret}"
+
+
+def _fn_sig_parts(type_name, param_names=None):
+    parts = parse_fn_type_str(type_name or "")
+    if parts is None:
+        return None
+    params, ret = parts
+    names = (
+        param_names
+        if param_names and len(param_names) == len(params)
+        else [f"arg{i+1}" for i in range(len(params))]
+    )
+    return list(zip(names, params)), ret
 
 
 def _decorator_text(dec):
@@ -941,6 +968,48 @@ def _const_value_text(sym):
     return "?"
 
 
+def _find_local_vardecl(func, name, cursor_line):
+    """Best-effort lookup of a local VarDecl for name before cursor_line."""
+    found = None
+    if func is None:
+        return None
+
+    def walk(stmts):
+        nonlocal found
+        for stmt in stmts or []:
+            if isinstance(stmt, VarDecl) and stmt.name == name:
+                tok = getattr(stmt, "_token", None)
+                if tok is None or tok.line <= cursor_line:
+                    found = stmt
+            if isinstance(stmt, If):
+                walk(stmt.body)
+                walk(stmt.orelse or [])
+            elif isinstance(stmt, While):
+                walk(stmt.body)
+            elif isinstance(stmt, Switch):
+                for _, body in stmt.cases:
+                    walk(body)
+            elif isinstance(stmt, Try):
+                walk(stmt.body)
+                for h in stmt.handlers:
+                    walk(h.body)
+            elif isinstance(stmt, dict) and stmt.get("type") == "for":
+                walk(stmt.get("body") or [])
+
+    walk(getattr(func, "body", None) or [])
+    return found
+
+
+def _find_field_node(analyzer, owner_type, field_name):
+    node = _type_node_for(analyzer, owner_type)
+    if node is None:
+        return None
+    for f in getattr(node, "fields", None) or []:
+        if f.name == field_name:
+            return f
+    return None
+
+
 def _type_node_for(analyzer, type_name):
     """Resolve a type name (with optional `*` / `[]` decorations) to its
     struct/class/enum AST declaration node, or None."""
@@ -996,6 +1065,11 @@ def _collect_imported_symbols(parsed):
                     out[fname] = ("function", f"-> {ret or ''}", {})
             else:
                 out[fname] = ("function", "", {})
+        for name, ctype in getattr(imp, "var_names", None) or []:
+            if name in out:
+                continue
+            kind = "functionptr" if is_fn_type(ctype) else "variable"
+            out[name] = (kind, ctype or "int", {})
     return out
 
 
@@ -1068,11 +1142,18 @@ def _member_completions(analyzer, parsed, base, prefix, cursor_line):
 
     for f in getattr(node, "fields", None) or []:
         if f.name.startswith(prefix) and f.name not in seen:
+            detail = f"field: {f.type_expr}"
+            if is_fn_type(getattr(f, "type_expr", None)):
+                sig = _fn_sig_label(
+                    f.name, f.type_expr, getattr(f, "param_names", None)
+                )
+                if sig:
+                    detail = sig
             items.append(
                 lsp.CompletionItem(
                     label=f.name,
                     kind=lsp.CompletionItemKind.Field,
-                    detail=f"field: {f.type_expr}",
+                    detail=detail,
                     insert_text=f.name,
                 )
             )
@@ -2047,20 +2128,39 @@ def hover(ls: CpyLanguageServer, params: lsp.HoverParams):
                 sym = analyzer.globals.lookup(name)
                 if sym:
                     if sym.kind == "field":
-                        content = f"**`{word}`**: `{sym.type}`  \n*field of {base}*"
+                        if is_fn_type(sym.type):
+                            sig = _fn_sig_label(word, sym.type)
+                            content = f"**`{sig or word}`**  \n*field of {base}*"
+                        else:
+                            content = f"**`{word}`**: `{sym.type}`  \n*field of {base}*"
                     elif sym.kind == "function":
                         content = f"**`{word}`**: `{sym.type}`  \n*method*"
                 if not content:
-                    base_sym = analyzer.globals.lookup(base)
+                    base_sym = _resolve_completion_symbol(
+                        analyzer, parsed, base, line + 1
+                    )
+                    base_type = getattr(base_sym, "type", None) if base_sym else None
+                    node = _type_node_for(analyzer, base_type)
                     if (
-                        base_sym
+                        node is None
+                        and base_sym is not None
                         and hasattr(base_sym, "node")
-                        and base_sym.node is not None
                     ):
                         node = base_sym.node
+                    if node is not None:
                         for f in getattr(node, "fields", None) or []:
                             if f.name == word:
-                                content = f"**`{word}`**: `{f.type_expr}`  \n*field of {base}*"
+                                if is_fn_type(getattr(f, "type_expr", None)):
+                                    sig = _fn_sig_label(
+                                        word,
+                                        f.type_expr,
+                                        getattr(f, "param_names", None),
+                                    )
+                                    content = (
+                                        f"**`{sig or word}`**  \n*field of {base}*"
+                                    )
+                                else:
+                                    content = f"**`{word}`**: `{f.type_expr}`  \n*field of {base}*"
                                 break
                         if not content:
                             for m in getattr(node, "methods", None) or []:
@@ -2126,6 +2226,17 @@ def hover(ls: CpyLanguageServer, params: lsp.HoverParams):
                         content = f"**`{word}`**: `{sym.type}` = `{_const_value_text(sym)}`  \n*enum member*"
                     elif sym.kind == "package":
                         content = f"**`{word}`**  \n*imported package*"
+                    elif is_fn_type(getattr(sym, "type", None)):
+                        decl = getattr(sym, "node", None)
+                        param_names = (
+                            getattr(decl, "param_names", None)
+                            if decl is not None
+                            else None
+                        )
+                        sig = _fn_sig_label(word, sym.type, param_names)
+                        content = (
+                            f"**`{sig or word}`**  \n*function pointer ({sym.kind})*"
+                        )
                     else:
                         content = f"**`{word}`**: `{sym.type or sym.kind}`"
                 else:
@@ -2138,7 +2249,21 @@ def hover(ls: CpyLanguageServer, params: lsp.HoverParams):
                         else:
                             locs = _collect_locals(func, line + 1)
                             if word in locs:
-                                content = f"**`{word}`**: `{locs[word] or 'int'}`  \n*local variable*"
+                                vtype = locs[word] or "int"
+                                decl = _find_local_vardecl(func, word, line + 1)
+                                if is_fn_type(vtype):
+                                    sig = _fn_sig_label(
+                                        word,
+                                        vtype,
+                                        getattr(decl, "param_names", None)
+                                        if decl
+                                        else None,
+                                    )
+                                    content = f"**`{sig or word}`**  \n*local function pointer*"
+                                else:
+                                    content = (
+                                        f"**`{word}`**: `{vtype}`  \n*local variable*"
+                                    )
 
         elapsed = time.time() - t0
         logger.info(
@@ -2236,6 +2361,95 @@ def signature_help(ls: CpyLanguageServer, params: lsp.SignatureHelpParams):
                     sig_label = (
                         f"{func_name}({', '.join(parts)}) -> {node.rettype or 'void'}"
                     )
+
+        # Function-pointer variable/field: c(...) or cb.binary(...)
+        if params_map is None and analyzer:
+            # try direct name (local/global)
+            sym = _resolve_completion_symbol(analyzer, parsed, func_name, line + 1)
+            if sym is not None and is_fn_type(getattr(sym, "type", None)):
+                param_names = None
+                if getattr(sym, "kind", None) in ("variable", "param"):
+                    func = _find_containing_function(parsed, line + 1)
+                    decl = _find_local_vardecl(func, func_name, line + 1)
+                    param_names = getattr(decl, "param_names", None) if decl else None
+                sig_parts = _fn_sig_parts(sym.type, param_names)
+                if sig_parts is not None:
+                    pitems, ret = sig_parts
+                    params_map = {n: t for n, t in pitems}
+                    sig_label = (
+                        _fn_sig_label(func_name, sym.type, param_names) or sig_label
+                    )
+            # try member call: base.name(...)
+            if params_map is None:
+                # locate the '(' token that triggered signature help
+                paren_depth2 = 0
+                call_tok = None
+                for tok in reversed(tokens):
+                    if tok is None:
+                        continue
+                    t_line = tok.line - 1
+                    t_end = tok.column - 1 + len(tok.value or "")
+                    if t_line > line or (t_line == line and t_end > col):
+                        continue
+                    if tok.type == TokenType.RPAREN:
+                        paren_depth2 += 1
+                    elif tok.type == TokenType.LPAREN:
+                        if paren_depth2 == 0:
+                            call_tok = tok
+                            break
+                        paren_depth2 -= 1
+                if call_tok is not None:
+                    prev = None
+                    prev2 = None
+                    for t2 in tokens:
+                        if t2 is None:
+                            continue
+                        if t2.line == call_tok.line and t2.column < call_tok.column:
+                            if prev is None or t2.column > prev.column:
+                                prev2 = prev
+                                prev = t2
+                            elif prev2 is None or t2.column > prev2.column:
+                                prev2 = t2
+                    # member call: IDENT DOT IDENT (
+                    if (
+                        prev is not None
+                        and prev.type == TokenType.IDENTIFIER
+                        and prev2 is not None
+                        and prev2.type == TokenType.DOT
+                    ):
+                        # find base before dot
+                        base_tok = None
+                        for t2 in tokens:
+                            if t2 is None:
+                                continue
+                            if t2.line == prev2.line and t2.column < prev2.column:
+                                if base_tok is None or t2.column > base_tok.column:
+                                    base_tok = t2
+                        if (
+                            base_tok is not None
+                            and base_tok.type == TokenType.IDENTIFIER
+                        ):
+                            base_sym = _resolve_completion_symbol(
+                                analyzer, parsed, base_tok.value, line + 1
+                            )
+                            base_type = (
+                                getattr(base_sym, "type", None) if base_sym else None
+                            )
+                            field = _find_field_node(analyzer, base_type, prev.value)
+                            if field is not None and is_fn_type(
+                                getattr(field, "type_expr", None)
+                            ):
+                                param_names = getattr(field, "param_names", None)
+                                sig_parts = _fn_sig_parts(field.type_expr, param_names)
+                                if sig_parts is not None:
+                                    pitems, ret = sig_parts
+                                    params_map = {n: t for n, t in pitems}
+                                    sig_label = (
+                                        _fn_sig_label(
+                                            prev.value, field.type_expr, param_names
+                                        )
+                                        or sig_label
+                                    )
 
         if params_map is None:
             return None

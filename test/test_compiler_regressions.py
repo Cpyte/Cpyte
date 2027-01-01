@@ -143,11 +143,7 @@ def test_imported_module_constants_and_globals_reach_codegen():
             "public def g() -> int:\n"
             "    return G\n"
         )
-        source = (
-            'import "lib.cpy"\n'
-            "public main() -> uint64:\n"
-            "    return BIT\n"
-        )
+        source = 'import "lib.cpy"\n' "public main() -> uint64:\n" "    return BIT\n"
         main_path.write_text(source)
         parsed, generics, _ = parse_and_analyze(
             source, filepath=str(main_path), enable_extensions=False
@@ -1391,12 +1387,14 @@ def main() -> int:
     # The declared signature must match the target function.
     from cpyte.semantic_analasis import SemanticAnalyzer
 
-    bad = src.replace("functionptr (*c)(int, int) -> int = add", "functionptr (*c)(int, str) -> int = add")
+    bad = src.replace(
+        "functionptr (*c)(int, int) -> int = add",
+        "functionptr (*c)(int, str) -> int = add",
+    )
     analyzer = SemanticAnalyzer(bad)
     assert not analyzer.analyze(parse_file(Lexer(bad).get_tokens())[0])
     assert any(
-        "cannot be initialized with" in d.message
-        for d in analyzer.reporter.diagnostics
+        "cannot be initialized with" in d.message for d in analyzer.reporter.diagnostics
     )
 
 
@@ -1429,13 +1427,104 @@ def main() -> int:
 
     from cpyte.semantic_analasis import SemanticAnalyzer
 
-    bad = src.replace("(left: int, right: int) -> int = add", "(left: int, right: str) -> int = add")
+    bad = src.replace(
+        "(left: int, right: int) -> int = add", "(left: int, right: str) -> int = add"
+    )
     analyzer = SemanticAnalyzer(bad)
     assert not analyzer.analyze(parse_file(Lexer(bad).get_tokens())[0])
     assert any(
-        "cannot be initialized with" in d.message
-        for d in analyzer.reporter.diagnostics
+        "cannot be initialized with" in d.message for d in analyzer.reporter.diagnostics
     )
+
+
+def test_lsp_functionptr_named_args_hover_and_signature():
+    try:
+        from types import SimpleNamespace
+        from lsprotocol import types as lsp
+        from cpyte import lsp_server
+    except Exception:
+        return
+
+    src = """def add(a: int, b: int) -> int:
+    return a + b
+
+struct Callbacks:
+    functionptr (*binary)(left: int, right: int) -> int
+
+def main() -> int:
+    functionptr (*c)(left: int, right: int) -> int = add
+    Callbacks* cb = new Callbacks
+    cb.binary = add
+    c(1, 2)
+    cb.binary(3, 4)
+    return 0
+"""
+
+    class FakeServer:
+        workspace_root = None
+        _analysis_cache = {}
+        _pending_analysis = {}
+        _analysis_generation = {}
+        _analysis_locks = {}
+
+        def __init__(self):
+            self.workspace = SimpleNamespace(get_text_document=self.get_text_document)
+
+        def get_text_document(self, uri):
+            return SimpleNamespace(source=src, uri=uri)
+
+    ls = FakeServer()
+    uri = "file:///tmp/fnptr_lsp.cpy"
+
+    # Hover on local fnptr variable `c`.
+    hover = lsp_server.hover(
+        ls,
+        lsp.HoverParams(
+            text_document=lsp.TextDocumentIdentifier(uri=uri),
+            position=lsp.Position(line=10, character=4),
+        ),
+    )
+    assert hover is not None
+    assert "c(left: int, right: int) -> int" in hover.contents.value
+    assert "function pointer" in hover.contents.value
+
+    # Hover on fnptr struct field `cb.binary`.
+    hover = lsp_server.hover(
+        ls,
+        lsp.HoverParams(
+            text_document=lsp.TextDocumentIdentifier(uri=uri),
+            position=lsp.Position(line=9, character=8),
+        ),
+    )
+    assert hover is not None
+    assert "binary(left: int, right: int) -> int" in hover.contents.value
+
+    # Signature help on direct fnptr call.
+    sig = lsp_server.signature_help(
+        ls,
+        lsp.SignatureHelpParams(
+            text_document=lsp.TextDocumentIdentifier(uri=uri),
+            position=lsp.Position(line=10, character=6),
+            context=None,
+        ),
+    )
+    assert sig is not None
+    assert sig.signatures[0].label == "c(left: int, right: int) -> int"
+    assert [p.label for p in sig.signatures[0].parameters] == ["left", "right"]
+
+    # Signature help on member fnptr call.
+    line = src.splitlines()[11]
+    sig = lsp_server.signature_help(
+        ls,
+        lsp.SignatureHelpParams(
+            text_document=lsp.TextDocumentIdentifier(uri=uri),
+            position=lsp.Position(line=11, character=line.find("(") + 1),
+            context=None,
+        ),
+    )
+    assert sig is not None
+    assert sig.signatures[0].label == "binary(left: int, right: int) -> int"
+    assert [p.label for p in sig.signatures[0].parameters] == ["left", "right"]
 
 
 def test_uefi_abi_and_entry_emission():
@@ -1514,5 +1603,6 @@ if __name__ == "__main__":
     test_type_alias_rejects_non_type_targets()
     test_functionptr_declaration_and_indirect_call()
     test_functionptr_named_args_in_args_section()
+    test_lsp_functionptr_named_args_hover_and_signature()
     test_uefi_abi_and_entry_emission()
     print("Compiler regression tests passed.")

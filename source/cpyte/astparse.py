@@ -40,7 +40,7 @@ def _pre_scan_user_types(tokens):
     n = len(tokens)
     while i < n:
         t = tokens[i]
-        if t.type == TokenType.KEYWORD and t.value in ("struct", "type", "class"):
+        if t.type == TokenType.KEYWORD and t.value in ("struct", "union", "type", "class"):
             j = i + 1
             if j < n and tokens[j].type == TokenType.IDENTIFIER:
                 names.add(tokens[j].value)
@@ -619,7 +619,8 @@ def _try_parse_fnptr_ref(tokens: list[Token], pos: int):
     if (
         pos + 3 >= len(tokens)
         or tokens[pos + 1].type != TokenType.STAR
-        or tokens[pos + 2].type != TokenType.IDENTIFIER
+        or tokens[pos + 2].type
+        not in (TokenType.IDENTIFIER, TokenType.KEYWORD)
         or tokens[pos + 3].type != TokenType.RPAREN
     ):
         return None, pos
@@ -1023,7 +1024,10 @@ def _parse_postfix(tokens: list[Token], pos: int, node):
             node = Index(node, index, token=tok)
         elif tok.type == TokenType.DOT:
             pos += 1
-            if pos >= len(tokens) or tokens[pos].type != TokenType.IDENTIFIER:
+            if pos >= len(tokens) or tokens[pos].type not in (
+                TokenType.IDENTIFIER,
+                TokenType.KEYWORD,
+            ):
                 raise ParseError(
                     "Expected attribute name",
                     tokens[pos] if pos < len(tokens) else None,
@@ -1253,7 +1257,10 @@ def _parse_expr_iterative(tokens: list[Token], pos: int, min_prec: int):
                     break
                 else:
                     pos += 1
-                    if pos >= len(tokens) or tokens[pos].type != TokenType.IDENTIFIER:
+                    if pos >= len(tokens) or tokens[pos].type not in (
+                        TokenType.IDENTIFIER,
+                        TokenType.KEYWORD,
+                    ):
                         raise ParseError(
                             "Expected attribute name",
                             tokens[pos] if pos < len(tokens) else None,
@@ -1408,6 +1415,8 @@ def _parse_standard_statement(tokens: list[Token], pos: int):
         node, pos = parse_class(tokens, pos)
     elif tok.type == TokenType.KEYWORD and tok.value == "struct":
         node, pos = parse_struct_def(tokens, pos)
+    elif tok.type == TokenType.KEYWORD and tok.value == "union":
+        node, pos = parse_struct_def(tokens, pos, is_union=True)
     elif tok.type == TokenType.KEYWORD and tok.value == "if":
         node, pos = parse_if(tokens, pos)
     elif tok.type == TokenType.KEYWORD and tok.value == "return":
@@ -1533,7 +1542,10 @@ def _parse_func_params(tokens: list[Token], pos: int):
             # argument. It is only const internally — it never becomes a module
             # constant and never shadows a real one.
             pos += 1
-        if pos >= len(tokens) or tokens[pos].type != TokenType.IDENTIFIER:
+        if pos >= len(tokens) or tokens[pos].type not in (
+            TokenType.IDENTIFIER,
+            TokenType.KEYWORD,
+        ):
             pos += 1
             continue
         param_name = tokens[pos].value
@@ -1923,7 +1935,7 @@ def parse_raise(tokens: list[Token], pos: int):
     return Raise(exc_type, message, token=tok), pos
 
 
-def parse_struct_def(tokens: list[Token], pos: int):
+def parse_struct_def(tokens: list[Token], pos: int, is_union: bool = False):
     tok = tokens[pos]
     pos += 1
     if pos >= len(tokens) or tokens[pos].type != TokenType.IDENTIFIER:
@@ -1983,27 +1995,74 @@ def parse_struct_def(tokens: list[Token], pos: int):
         if pos >= len(tokens):
             raise ParseError("Expected field name", None)
         t = tokens[pos]
-        if t.type == TokenType.IDENTIFIER:
+        # Field names may be keywords (`move` was already allowed; C-ABI
+        # bindings need `type`, `interface`, `protocol`, etc. as field names).
+        if t.type == TokenType.IDENTIFIER or t.type == TokenType.KEYWORD:
             field_name = t.value
             assert field_name is not None
-            pos += 1
-        elif t.type == TokenType.KEYWORD and t.value == "move":
-            field_name = t.value
             pos += 1
         else:
             raise ParseError(
                 "Expected field name", tokens[pos] if pos < len(tokens) else None
             )
+        # C-style fixed array field: `uint8 data[16]`. Only a single
+        # dimension is supported; the field decays to `T*` on access.
+        array_size = None
+        if pos < len(tokens) and tokens[pos].type == TokenType.LBRACKET:
+            pos += 1
+            if pos >= len(tokens) or tokens[pos].type != TokenType.NUMBER:
+                raise ParseError(
+                    "Expected array size in field declaration",
+                    tokens[pos] if pos < len(tokens) else None,
+                )
+            try:
+                array_size = int(tokens[pos].value, 0)
+            except (TypeError, ValueError):
+                array_size = int(str(tokens[pos].value))
+            pos += 1
+            if pos >= len(tokens) or tokens[pos].type != TokenType.RBRACKET:
+                raise ParseError(
+                    'Expected "]" after array size',
+                    tokens[pos] if pos < len(tokens) else None,
+                )
+            pos += 1
+            if pos < len(tokens) and tokens[pos].type == TokenType.LBRACKET:
+                raise ParseError(
+                    "Multi-dimensional array fields are not supported",
+                    tokens[pos],
+                )
+        # C-style bitfield: `uint32 opcode : 8`.
+        bit_width = None
+        if pos < len(tokens) and tokens[pos].type == TokenType.COLON:
+            pos += 1
+            if pos >= len(tokens) or tokens[pos].type != TokenType.NUMBER:
+                raise ParseError(
+                    "Expected bit width after ':'",
+                    tokens[pos] if pos < len(tokens) else None,
+                )
+            try:
+                bit_width = int(tokens[pos].value, 0)
+            except (TypeError, ValueError):
+                bit_width = int(str(tokens[pos].value))
+            pos += 1
         field_type_str = (
             _type_to_str(field_type) if isinstance(field_type, tuple) else field_type
         )
-        fields.append(Field(field_name, field_type_str, token=tok))
+        fields.append(
+            Field(
+                field_name,
+                field_type_str,
+                token=tok,
+                array_size=array_size,
+                bit_width=bit_width,
+            )
+        )
         if pos < len(tokens) and tokens[pos].type == TokenType.NEWLINE:
             pos += 1
     if pos < len(tokens) and tokens[pos].type == TokenType.DEDENT:
         pos += 1
 
-    return StructDef(name, fields, generic_params, token=tok), pos
+    return StructDef(name, fields, generic_params, token=tok, is_union=is_union), pos
 
 
 def parse_while(tokens: list[Token], pos: int):
@@ -2625,14 +2684,20 @@ class DelStmt(Node):
 
 
 class StructDef(Node):
-    __slots__ = ("_token", "fields", "generic_params", "module", "name")
+    __slots__ = ("_token", "fields", "generic_params", "is_union", "module", "name")
 
     def __init__(
-        self, name: str, fields: list, generic_params: list | None = None, token=None
+        self,
+        name: str,
+        fields: list,
+        generic_params: list | None = None,
+        token=None,
+        is_union: bool = False,
     ):
         self.name = name
         self.fields = fields
         self.generic_params = generic_params or []
+        self.is_union = is_union
         self.module = None
         self._token = token
 
@@ -2641,13 +2706,34 @@ class StructDef(Node):
 
 
 class Field(Node):
-    __slots__ = ("_token", "name", "param_names", "type_expr")
+    __slots__ = (
+        "_token",
+        "array_size",
+        "bit_offset",
+        "bit_width",
+        "name",
+        "param_names",
+        "storage_index",
+        "type_expr",
+    )
 
-    def __init__(self, name: str, type_expr, token=None, param_names=None):
+    def __init__(
+        self,
+        name: str,
+        type_expr,
+        token=None,
+        param_names=None,
+        array_size=None,
+        bit_width=None,
+    ):
         self.name = name
         self.type_expr = type_expr
         self._token = token
         self.param_names = param_names
+        self.array_size = array_size
+        self.bit_width = bit_width
+        self.bit_offset = None
+        self.storage_index = None
 
     def __repr__(self):
         return f"Field({self.name}: {self.type_expr})"
@@ -3122,10 +3208,16 @@ def _parse_fn_params(tokens: list[Token], pos: int, names_out: list | None = Non
         return params, i + 1
     try:
         while True:
+            if tokens[i].type == TokenType.ELLIPSIS:
+                # C-style varargs marker; the signature keeps only the fixed
+                # parameters (cpy has no variadic function type).
+                i += 1
+                break
             name = None
             if (
                 i + 1 < len(tokens)
-                and tokens[i].type == TokenType.IDENTIFIER
+                and tokens[i].type
+                in (TokenType.IDENTIFIER, TokenType.KEYWORD)
                 and tokens[i + 1].type == TokenType.COLON
             ):
                 name = tokens[i].value
@@ -3157,6 +3249,11 @@ def parse_type(tokens: list[Token], pos: int):
         base_val, pos = parse_type(tokens, pos + 1)
         base = _type_to_str(base_val) if isinstance(base_val, tuple) else base_val
         return base + "*", pos
+    if tok.type == TokenType.POW:
+        # `**T` prefix pointer-to-pointer sugar, mirroring the postfix `T**`.
+        base_val, pos = parse_type(tokens, pos + 1)
+        base = _type_to_str(base_val) if isinstance(base_val, tuple) else base_val
+        return base + "**", pos
     if tok.type == TokenType.IDENTIFIER:
         assert tok.value is not None
         base = tok.value
@@ -3283,7 +3380,8 @@ def parse_functionptr_decl(tokens: list[Token], pos: int):
         i + 3 >= len(tokens)
         or tokens[i].type != TokenType.LPAREN
         or tokens[i + 1].type != TokenType.STAR
-        or tokens[i + 2].type != TokenType.IDENTIFIER
+        or tokens[i + 2].type
+        not in (TokenType.IDENTIFIER, TokenType.KEYWORD)
         or tokens[i + 3].type != TokenType.RPAREN
     ):
         raise ParseError('Expected "(*name)" after "functionptr"', tok)
@@ -3381,6 +3479,7 @@ def parse_statement(tokens: list[Token], pos: int):
         "for",
         "class",
         "struct",
+        "union",
         "import",
         "enum",
         "type",
@@ -3392,6 +3491,7 @@ def parse_statement(tokens: list[Token], pos: int):
             "for": parse_for,
             "class": parse_class,
             "struct": parse_struct_def,
+            "union": lambda t, p: parse_struct_def(t, p, is_union=True),
             "import": parse_import,
             "enum": parse_enum,
             "type": parse_type_alias,

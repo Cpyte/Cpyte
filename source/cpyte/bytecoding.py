@@ -447,6 +447,108 @@ class LLVM:
         self._llvm_type_cache[ckey] = result
         return result
 
+    def _field_llvm_type(self, f, type_expr=None):
+        """LLVM type for a struct/class field.
+
+        Fields declared `T name[N]` lower to a real `[N x T]` array element
+        (C-layout inline storage); everywhere else it is `llvm_type(T)`.
+        """
+        n = getattr(f, "array_size", None)
+        texpr = f.type_expr if type_expr is None else type_expr
+        if n:
+            return ir.ArrayType(self.llvm_type(texpr), n)
+        return self.llvm_type(texpr)
+
+    def _union_body_type(self, fields):
+        """LLVM body for a `union U:` — a single `[N x E]` array element sized
+        and aligned to cover the largest member (C union layout)."""
+        infos = []
+        for f in fields:
+            ty = self._field_llvm_type(f)
+            sz, al = self._type_abi_info(ty)
+            infos.append((f, ty, sz, al))
+        if not infos:
+            return [ir.ArrayType(ir.IntType(8), 1)]
+        max_size = max(sz for _, _, sz, _ in infos)
+        max_align = max(al for _, _, _, al in infos)
+        usize = max_size
+        if max_align > 0 and usize % max_align != 0:
+            usize += max_align - (usize % max_align)
+        # Prefer a real member type whose size divides the union size; fall
+        # back to the widest integer type that preserves max_align.
+        elem = None
+        best_score = None
+        for _, ty, sz, al in infos:
+            if al != max_align or sz <= 0 or usize % sz != 0:
+                continue
+            score = (1 if isinstance(ty, ir.ArrayType) else 0, -sz)
+            if best_score is None or score < best_score:
+                best_score = score
+                elem = ty
+        if elem is None:
+            for bits in (64, 32, 16, 8):
+                cand = ir.IntType(bits)
+                csz, cal = self._type_abi_info(cand)
+                if cal <= max_align and usize % csz == 0:
+                    elem = cand
+                    break
+            if elem is None:
+                elem = ir.IntType(8)
+        esz, _ = self._type_abi_info(elem)
+        count = max(1, usize // max(esz, 1))
+        return [ir.ArrayType(elem, count)]
+
+    def _bitfield_body(self, node):
+        """LLVM body for a struct containing `T name : N` bitfields.
+
+        Consecutive bitfields of the same integer width pack into shared
+        storage units; every field is annotated with `storage_index` (its
+        slot in the LLVM body) and `bit_offset` (its offset inside the unit).
+        """
+        layout = []
+        unit_idx = -1
+        unit_w = 0
+        unit_used = 0
+        for f in node.fields:
+            bw = getattr(f, "bit_width", None)
+            if bw is None:
+                f.storage_index = len(layout)
+                f.bit_offset = None
+                layout.append(self._field_llvm_type(f))
+                unit_idx = -1
+                unit_w = 0
+                unit_used = 0
+                continue
+            base_ty = self.llvm_type(f.type_expr)
+            if not isinstance(base_ty, ir.IntType):
+                self._codegen_error(
+                    f"bitfield `{f.name}` must have an integer base type", node
+                )
+            W = base_ty.width
+            if bw == 0:
+                # Zero-width bitfield: forces the next bitfield into a fresh
+                # storage unit (C semantics).
+                unit_idx = -1
+                unit_w = 0
+                unit_used = 0
+                f.storage_index = len(layout)
+                f.bit_offset = 0
+                continue
+            if bw > W:
+                self._codegen_error(
+                    f"bitfield `{f.name}` width {bw} exceeds base type width {W}",
+                    node,
+                )
+            if unit_idx < 0 or unit_w != W or unit_used + bw > W:
+                unit_idx = len(layout)
+                layout.append(base_ty)
+                unit_w = W
+                unit_used = 0
+            f.storage_index = unit_idx
+            f.bit_offset = unit_used
+            unit_used += bw
+        return layout
+
     def _call_cconv(self):
         """Calling convention for emitted calls (`win64cc` on UEFI x86_64)."""
         return "win64cc" if self.uefi else None
@@ -532,7 +634,7 @@ class LLVM:
         field_tys = []
         for f in struct_node.fields:
             concrete_type = type_map.get(f.type_expr, f.type_expr)
-            field_tys.append(self.llvm_type(concrete_type))
+            field_tys.append(self._field_llvm_type(f, concrete_type))
         # Create the specialized struct in this module's context (deduped by
         # name and serialized into the module IR).
         llvm_struct = self.module.context.get_identified_type(f"struct.{spec_name}")
@@ -1846,6 +1948,8 @@ class LLVM:
         funcdefs = []
         toplevel = []
 
+        seen_modules = set()
+
         def _collect_nodes(nodes):
             for node in nodes:
                 ntype = type(node)
@@ -1865,8 +1969,19 @@ class LLVM:
                     structs.append(node)
                 elif isinstance(node, Import):
                     imports.append(node)
-                    if getattr(node, "sub_ast", None):
-                        _collect_nodes(node.sub_ast)
+                    sub = getattr(node, "sub_ast", None)
+                    if sub:
+                        # Diamond imports: the same module can appear under
+                        # several Import nodes (direct + transitive), each with
+                        # its own parsed sub_ast. Emit its definitions once.
+                        key = (
+                            getattr(node, "module_tag", None)
+                            or getattr(node, "src_file", None)
+                            or node.module
+                        )
+                        if key not in seen_modules:
+                            seen_modules.add(key)
+                            _collect_nodes(sub)
                 elif isinstance(node, FuncDef):
                     funcdefs.append(node)
                 else:
@@ -2673,9 +2788,14 @@ class LLVM:
                 )
                 llvm_struct = self.module.context.get_identified_type(llvm_name)
                 self._module_structs[(tag, node.name)] = llvm_struct
-            field_tys = []
-            for f in node.fields:
-                field_tys.append(self.llvm_type(f.type_expr))
+            if getattr(node, "is_union", False):
+                field_tys = self._union_body_type(node.fields)
+            elif any(getattr(f, "bit_width", None) for f in node.fields):
+                field_tys = self._bitfield_body(node)
+            else:
+                field_tys = []
+                for f in node.fields:
+                    field_tys.append(self._field_llvm_type(f))
             if llvm_struct.is_opaque:
                 llvm_struct.set_body(*field_tys)
             self._register_module_struct(tag, node.name, llvm_struct, node.fields, node)
@@ -2736,7 +2856,7 @@ class LLVM:
         index_fields = all_fields
         if virtual and not node.base:
             index_fields = [Field("@vptr", "void*", token=node._token)] + all_fields
-        field_tys = [self.llvm_type(f.type_expr) for f in index_fields]
+        field_tys = [self._field_llvm_type(f) for f in index_fields]
         llvm_struct = self._lookup_module_struct(node.name)
         if llvm_struct is None or not isinstance(llvm_struct, ir.IdentifiedStructType):
             # Pre-register an opaque identified struct BEFORE resolving field
@@ -3504,6 +3624,72 @@ class LLVM:
         # inbounds=True enables LLVM auto-vectorization via strength reduction
         return self.builder.gep(obj, [idx], inbounds=True)
 
+    def _struct_field_for_attr(self, node):
+        """Field record for an `Attr` node, or None."""
+        if not isinstance(node, Attr):
+            return None
+        struct_name = self._struct_name_from_node(node.obj)
+        if not struct_name:
+            return None
+        for sn in (struct_name, struct_name.split("<")[0]):
+            fields = self._lookup_module_fields(sn) if sn else None
+            if fields:
+                for f in fields:
+                    if f.name == node.name:
+                        return f
+        return None
+
+    @staticmethod
+    def _bitfield_signed(type_expr) -> bool:
+        t = str(type_expr)
+        return t.startswith(("int", "ssize_t", "intptr_t", "ptrdiff_t")) and not t.startswith(
+            "uint"
+        )
+
+    def _emit_bitfield_get(self, node, f):
+        """Load a bitfield: extract `bit_width` bits at `bit_offset` from its
+        storage unit, sign-extending signed bases."""
+        ptr = self._emit_lvalue_attr(node)
+        pty = getattr(ptr.type, "pointee", None)
+        W = pty.width if isinstance(pty, ir.IntType) else 32
+        val = self.builder.load(ptr)
+        off = f.bit_offset or 0
+        w = f.bit_width or 0
+        if off:
+            val = self.builder.lshr(val, ir.Constant(val.type, off))
+        if 0 < w < W:
+            val = self.builder.and_(val, ir.Constant(val.type, (1 << w) - 1))
+        if self._bitfield_signed(f.type_expr) and 0 < w < W:
+            shl = W - w
+            val = self.builder.shl(val, ir.Constant(val.type, shl))
+            val = self.builder.ashr(val, ir.Constant(val.type, shl))
+        return val
+
+    def _emit_bitfield_set(self, node, f, value):
+        """Store `value` into a bitfield via read-modify-write on its unit."""
+        ptr = self._emit_lvalue_attr(node)
+        pty = getattr(ptr.type, "pointee", None)
+        W = pty.width if isinstance(pty, ir.IntType) else 32
+        unit_ty = pty if isinstance(pty, ir.IntType) else ir.IntType(W)
+        old = self.builder.load(ptr)
+        off = f.bit_offset or 0
+        w = f.bit_width or 0
+        if value.type != unit_ty:
+            if isinstance(value.type, ir.IntType) and value.type.width < unit_ty.width:
+                value = self.builder.zext(value, unit_ty)
+            elif isinstance(value.type, ir.IntType) and value.type.width > unit_ty.width:
+                value = self.builder.trunc(value, unit_ty)
+        if w <= 0 or w >= W:
+            self.builder.store(value, ptr)
+            return
+        mask = ((1 << w) - 1) << off
+        kept = self.builder.and_(old, ir.Constant(unit_ty, ~mask & ((1 << W) - 1)))
+        ins = self.builder.shl(
+            self.builder.and_(value, ir.Constant(unit_ty, (1 << w) - 1)),
+            ir.Constant(unit_ty, off),
+        )
+        self.builder.store(self.builder.or_(kept, ins), ptr)
+
     @register_emitter(Attr)
     def emit_attr(self, node: Attr):
         meta = getattr(node, "meta", None) or {}
@@ -3512,7 +3698,16 @@ class LLVM:
         enum_val = getattr(node, "_enum_member_value", None)
         if enum_val is not None:
             return ir.Constant(ir.IntType(32), enum_val)
+        bf = self._struct_field_for_attr(node)
+        if bf is not None and getattr(bf, "bit_width", None):
+            return self._emit_bitfield_get(node, bf)
         ptr = self._emit_lvalue_attr(node)
+        pointee = getattr(ptr.type, "pointee", None)
+        if isinstance(pointee, ir.ArrayType):
+            # C array-field decay: `s.data` yields `T*` pointing at the first
+            # element (arrays are not first-class LLVM values, so they cannot
+            # be loaded whole).
+            return self.builder.bitcast(ptr, ir.PointerType(pointee.element))
         return self.builder.load(ptr)
 
     def _field_type_name(self, struct_name: str, field_name: str) -> str | None:
@@ -3520,12 +3715,21 @@ class LLVM:
         if not fields:
             return None
         field_idx = None
+        field_obj = None
         for i, f in enumerate(fields):
             if f.name == field_name:
                 field_idx = i
+                field_obj = f
                 break
         if field_idx is None:
             return None
+        node = self._lookup_module_node(struct_name)
+        if node is not None and getattr(node, "is_union", False):
+            # Union bodies collapse to a single `[N x E]` element, so the
+            # element-index path below cannot name member types. The field's
+            # declared type_expr is the member type.
+            te = getattr(field_obj, "type_expr", None)
+            return te if isinstance(te, str) else None
         struct_type = self._lookup_module_struct(struct_name)
         if (
             struct_type
@@ -3604,8 +3808,34 @@ class LLVM:
                         getattr(obj_ptr.type, "pointee", None), ir.PointerType
                     ):
                         obj_ptr = self.builder.load(obj_ptr)
+                    is_union = getattr(
+                        self._lookup_module_node(sn), "is_union", False
+                    )
                     for i, f in enumerate(fields):
                         if f.name == node.name:
+                            sidx = getattr(f, "storage_index", None)
+                            if sidx is not None:
+                                return self.builder.gep(
+                                    obj_ptr,
+                                    [
+                                        ir.Constant(_i32, 0),
+                                        ir.Constant(_i32, sidx),
+                                    ],
+                                    inbounds=True,
+                                )
+                            if is_union:
+                                # Union storage is a single `[N x E]` array at
+                                # index 0; every member aliases offset 0, so
+                                # bitcast to the member's type.
+                                base = self.builder.gep(
+                                    obj_ptr,
+                                    [ir.Constant(_i32, 0), ir.Constant(_i32, 0)],
+                                    inbounds=True,
+                                )
+                                mty = self._field_llvm_type(f)
+                                return self.builder.bitcast(
+                                    base, ir.PointerType(mty)
+                                )
                             return self.builder.gep(
                                 obj_ptr,
                                 [ir.Constant(_i32, 0), ir.Constant(_i32, i)],
@@ -6667,6 +6897,12 @@ class LLVM:
                         value = self.builder.insert_value(value, bits, 1)
                     self.builder.store(value, elem_ptr)
                     return None
+            bf = self._struct_field_for_attr(node.target)
+            if bf is not None and getattr(bf, "bit_width", None):
+                old_value = self.emit(node.target)
+                value = self._emit_compound_value(node, old_value)
+                self._emit_bitfield_set(node.target, bf, value)
+                return None
             target_ptr = self._emit_lvalue(node.target)
             old_value = self.builder.load(target_ptr)
             value = self._emit_compound_value(node, old_value)
@@ -6931,6 +7167,11 @@ class LLVM:
             self.builder.store(value, ptr)
             return None
 
+        bf = self._struct_field_for_attr(node.target)
+        if bf is not None and getattr(bf, "bit_width", None):
+            value = self.emit(node.value)
+            self._emit_bitfield_set(node.target, bf, value)
+            return None
         target_ptr = self._emit_lvalue(node.target)
         value = self.emit(node.value)
         pointee = self._pointee_type(target_ptr)

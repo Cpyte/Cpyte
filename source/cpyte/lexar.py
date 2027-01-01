@@ -59,6 +59,7 @@ class TokenType(Enum):
     INDENT = auto()
     DEDENT = auto()
     NEWLINE = auto()
+    ELLIPSIS = auto()
     EOF = auto()
 
 
@@ -121,6 +122,7 @@ _BASE_KEYWORDS = {
     "sealed",
     "interface",
     "protocol",
+    "union",
     "dataclass",
     "as",
     "functionptr",
@@ -483,6 +485,7 @@ class _LineLexer:
 
         op_map_3 = {
             "//=": TokenType.SLASH_SLASH_EQ,
+            "...": TokenType.ELLIPSIS,
         }
 
         op_map_2 = {

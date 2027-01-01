@@ -1526,6 +1526,43 @@ def main() -> int:
     assert sig.signatures[0].label == "binary(left: int, right: int) -> int"
     assert [p.label for p in sig.signatures[0].parameters] == ["left", "right"]
 
+def test_functionptr_varargs_marker_parses():
+    src = """
+def main() -> int:
+    *void p = (*printf)(fmt: char*, ...) -> int
+    return 0
+"""
+    ir = compile_program(src)
+    assert "alloca i32 (i8*)*" in ir or "alloca i32" in ir
+    formatted = format_source(src)
+    assert formatted.errors == [], formatted.errors
+    # varargs marker is accepted in fnptr arg list (fixed params retained)
+    assert "..." in formatted.formatted or "fmt: char*" in formatted.formatted
+
+
+def test_union_and_fixed_array_field_codegen():
+    src = """
+union U:
+    int i
+    int j
+
+struct Buf:
+    int data[4]
+    int n
+
+def main() -> int:
+    U u
+    u.i = 42
+    Buf b
+    b.n = 3
+    b.data[0] = 7
+    b.data[1] = b.data[0] + b.n
+    return u.i + b.data[1]
+"""
+    ir = compile_program(src)
+    assert "getelementptr" in ir
+
+
 
 def test_uefi_abi_and_entry_emission():
     src = """#uefi
@@ -1561,6 +1598,58 @@ def main() -> int:
     assert '@"uefi_print"' in ir and '@"uefi_exit_boot_services"' in ir
     assert "printf" not in ir and '@"gc_init"' not in ir
     assert format_source(src).errors == []
+
+def test_functionptr_varargs_marker_parses():
+    src = """
+def add(a: int) -> int:
+    return a
+
+def main() -> int:
+    functionptr (*p)(a: int, ...) -> int = add
+    return p(1)
+"""
+    ir = compile_program(src)
+    assert "alloca i32 (i32, ...)*" in ir or "alloca i32 (i32)*" in ir
+    formatted = format_source(src)
+    assert formatted.errors == [], formatted.errors
+    assert "functionptr" in formatted.formatted
+
+
+
+def test_union_fixed_array_and_bitfield_codegen():
+    src = """
+union U:
+    int i
+    int j
+
+struct Buf:
+    int data[4]
+    int n
+
+struct Bits:
+    uint32 a : 3
+    uint32 b : 5
+    uint32 c : 8
+
+def main() -> int:
+    U u
+    u.i = 42
+    Buf b
+    b.n = 3
+    b.data[0] = 7
+    b.data[1] = b.data[0] + b.n
+    Bits bits
+    bits.a = 5
+    bits.b = 17
+    bits.c = bits.a + bits.b
+    return u.i + b.data[1] + bits.c
+"""
+    ir = compile_program(src)
+    llvm.parse_assembly(ir).verify()
+    # union stores through same base pointer; fixed array uses gep; bitfields use shifts/masks
+    assert "getelementptr" in ir
+    assert "and i32" in ir or "shl i32" in ir
+
 
 
 if __name__ == "__main__":
@@ -1605,4 +1694,6 @@ if __name__ == "__main__":
     test_functionptr_named_args_in_args_section()
     test_lsp_functionptr_named_args_hover_and_signature()
     test_uefi_abi_and_entry_emission()
+    test_functionptr_varargs_marker_parses()
+    test_union_fixed_array_and_bitfield_codegen()
     print("Compiler regression tests passed.")

@@ -175,7 +175,6 @@ from .int_types import (
     PTR_WIDTH_TYPES,
     WIDE_INT_TYPES,
     int_coercible,
-    int_width,
 )
 from .lexar import Lexer, LexerError, TokenType, register_keywords
 from .package_manifest import (
@@ -1962,7 +1961,11 @@ class SemanticAnalyzer:
                             else struct_sym.node.fields
                         )
                         field = next(
-                            (field for field in fields if field.name == node.callee.name),
+                            (
+                                field
+                                for field in fields
+                                if field.name == node.callee.name
+                            ),
                             None,
                         )
                         if field is not None and is_fn_type(field.type_expr):
@@ -2085,8 +2088,13 @@ class SemanticAnalyzer:
                     )
                     for field in fields:
                         if field.name == node.name:
-                            node.inferred_type = field.type_expr
-                            return field.type_expr
+                            # Fixed array fields (`T name[N]`) decay to `T*`
+                            # on access, matching C semantics.
+                            fty = field.type_expr
+                            if getattr(field, "array_size", None):
+                                fty = fty + "*"
+                            node.inferred_type = fty
+                            return fty
                     self.error(f"type `{obj_t}` has no field `{node.name}`", node)
                     return None
                 self.error(
@@ -2335,14 +2343,10 @@ class SemanticAnalyzer:
         fn = getattr(sym, "node", None)
         if isinstance(fn, FuncDef):
             declared = [
-                self._resolve_type_alias(t)
-                for k, t in fn.params.items()
-                if k != "this"
+                self._resolve_type_alias(t) for k, t in fn.params.items() if k != "this"
             ]
             declared_ret = self._resolve_type_alias(fn.rettype or "void")
-            if declared_ret != "auto" and (
-                declared != params or declared_ret != ret
-            ):
+            if declared_ret != "auto" and (declared != params or declared_ret != ret):
                 self.error(
                     f"function pointer signature `({', '.join(params)}) -> {ret}` "
                     f"does not match `{node.func_name}` declared as "
@@ -2362,14 +2366,18 @@ class SemanticAnalyzer:
         target_name = None
         target_sig = None
         if isinstance(value_node, FuncPtrRef):
-            target_sig = getattr(value_node, "inferred_type", None) or self._infer_fnptr_ref(value_node)
+            target_sig = getattr(
+                value_node, "inferred_type", None
+            ) or self._infer_fnptr_ref(value_node)
         elif isinstance(value_node, Variable):
             sym = self.current_scope.lookup(value_node.name)
             if sym is None:
                 sym = self._lazy_resolve(value_node.name)
             if sym is None:
                 return  # undeclared identifier is reported by normal inference
-            if sym.kind in ("function", "builtin_func") and isinstance(sym.node, FuncDef):
+            if sym.kind in ("function", "builtin_func") and isinstance(
+                sym.node, FuncDef
+            ):
                 fn = sym.node
                 target_name = value_node.name
                 target_sig = fn_type_str(
@@ -5190,36 +5198,41 @@ class SemanticAnalyzer:
                 )
                 if struct_sym and struct_sym.kind == "struct" and struct_sym.node:
                     for field in struct_sym.node.fields:
-                        if field.name == node.target.name and is_fn_type(field.type_expr):
+                        if field.name == node.target.name and is_fn_type(
+                            field.type_expr
+                        ):
                             self._check_fnptr_init(node.value, field.type_expr, node)
                             break
+                        field_t = field.type_expr
+                        if getattr(field, "array_size", None):
+                            field_t = field_t + "*"
                         if (
                             field.name == node.target.name
                             and val_type is not None
-                            and field.type_expr != val_type
+                            and field_t != val_type
                         ):
-                            ok = val_type == "int" and field.type_expr.endswith("*")
+                            ok = val_type == "int" and field_t.endswith("*")
                             ok = ok or (
-                                val_type == "void*" and field.type_expr.endswith("*")
+                                val_type == "void*" and field_t.endswith("*")
                             )
                             ok = ok or (
-                                field.type_expr == "void*" and val_type.endswith("*")
+                                field_t == "void*" and val_type.endswith("*")
                             )
                             ok = ok or (
                                 val_type == "str"
                                 and (
-                                    field.type_expr.endswith("*")
-                                    or field.type_expr == "char"
+                                    field_t.endswith("*")
+                                    or field_t == "char"
                                 )
                             )
                             ok = ok or (
-                                field.type_expr == "str"
+                                field_t == "str"
                                 and (val_type.endswith("*") or val_type == "char")
                             )
                             ok = (
                                 ok
-                                or int_coercible(val_type, field.type_expr)
-                                or (val_type, field.type_expr)
+                                or int_coercible(val_type, field_t)
+                                or (val_type, field_t)
                                 in (
                                     ("int", "int64"),
                                     ("int", "uint64"),
@@ -5255,7 +5268,7 @@ class SemanticAnalyzer:
                             )
                             if not ok:
                                 self.error(
-                                    f"cannot assign `{val_type}` to field `{node.target.name}` of type `{field.type_expr}`",
+                                    f"cannot assign `{val_type}` to field `{node.target.name}` of type `{field_t}`",
                                     node,
                                 )
                             break
@@ -6352,7 +6365,7 @@ class SemanticAnalyzer:
         m = re.match(r"^(.*?)((?:(?:\[\d*\])|\*|&)+)$", type_name)
         if m is not None:
             return self._resolve_type_alias(m.group(1), _seen, _node) + m.group(2)
-        #Bruh this is so stupid I have to commit 3 times for a single feature.
+        # Bruh this is so stupid I have to commit 3 times for a single feature.
         seen = set() if _seen is None else set(_seen)
         if type_name in seen:
             self.error(

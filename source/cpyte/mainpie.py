@@ -393,12 +393,16 @@ def _load_package_manifests_from_source(
     is deferred until the package is imported during semantic analysis.
     """
     manifest_registry = get_global_registry()
+    if imported_packages is not None and not imported_packages:
+        return
 
     for cpm_root in cpm_module_roots(workspace_root):
         if not os.path.isdir(cpm_root):
             continue
 
-        for dir_package, version_dir in iter_cpm_version_dirs(cpm_root):
+        for dir_package, version_dir in iter_cpm_version_dirs(
+            cpm_root, imported_packages
+        ):
             # iter_cpm_version_dirs yields scoped dirs as "@scope/name";
             # manifest.name (from package.json) is usually just "name".
             base_name = dir_package.rsplit("/", 1)[-1]

@@ -5,6 +5,7 @@ import logging
 import os
 import pathlib
 import re
+import threading
 import time
 import traceback
 from types import SimpleNamespace
@@ -126,6 +127,9 @@ _KEYWORDS = [
     "static",
     "import",
     "struct",
+    "union",
+    "interface",
+    "protocol",
     "class",
     "enum",
     "new",
@@ -209,6 +213,9 @@ _KEYWORD_DESC = {
     "static": "Declare a class-level member",
     "import": "Bring a module's symbols into scope",
     "struct": "Define a composite data type with named fields",
+    "union": "Define a union whose fields overlap in memory",
+    "interface": "Define an interface that classes can implement",
+    "protocol": "Define a structural protocol type",
     "class": "Define a class with fields and methods",
     "enum": "Define an enumeration of named integer constants",
     "new": "Allocate a new struct instance on the heap",
@@ -347,39 +354,105 @@ _SNIPPETS = {
 }
 
 
-def _load_manifest_keywords(workspace_root):
-    """Register package manifest keywords so the lexer recognises extension
-    keywords/operators before lexing — mirrors the compiler CLI path in
-    mainpie. Safe to call repeatedly (global registry de-dupes by package).
+# Load package manifests/hooks lazily, only for packages the current source
+# actually imports. Large projects often have dozens of installed CPM packages;
+# eagerly loading every manifest and parser hook on the first keystroke made
+# editor startup slow and injected unrelated keywords into the lexer.
+_MANIFEST_LOADED: dict[str | None, set[str]] = {}
+_MANIFEST_LOAD_GUARD = threading.Lock()
 
-    Global ``~/.cpm`` packages must be loaded even when the editor has no
-    workspace folder open, so there is no workspace guard here.
+
+def _source_import_packages(source):
+    """Cheap raw-source scan for CPM package names referenced by imports."""
+    from .mainpie import _source_package_names
+
+    return _source_package_names(source)
+
+# pygls dispatches @server.thread() handlers on a thread pool. Without a
+# per-URI lock, N simultaneous hover/completion requests against one stale
+# document can each launch a full compiler pass. The first populates the cache;
+# the rest wait and reuse it.
+_ANALYSIS_LOCKS_GUARD = threading.Lock()
+_ANALYSIS_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _analysis_lock(uri: str) -> threading.Lock:
+    with _ANALYSIS_LOCKS_GUARD:
+        lock = _ANALYSIS_LOCKS.get(uri)
+        if lock is None:
+            lock = threading.Lock()
+            _ANALYSIS_LOCKS[uri] = lock
+        return lock
+
+
+# Parse-only requests (document symbols, folding ranges) never need semantic
+# analysis. Keyed by source text so an edit simply misses.
+_PARSE_CACHE_GUARD = threading.Lock()
+_PARSE_CACHE: dict[tuple[str, str, str | None], tuple] = {}
+_PARSE_CACHE_LIMIT = 16
+_ANALYSIS_CACHE_LIMIT = 48
+
+
+def _load_manifest_keywords(workspace_root, source=None):
+    """Register manifest keywords/hooks only for packages ``source`` imports.
+
+    The registry is process-global, so each package loads at most once per
+    workspace root. Global ``~/.cpm`` packages work without a workspace root.
     """
-    try:
-        from .mainpie import _load_package_manifests_from_source
-
-        _load_package_manifests_from_source(workspace_root)
-    except Exception:
-        pass
-
-
-def _analyze(source, filepath=None, workspace_root=None):
-    try:
-        tokens = []
-        parsed = []
-        analyzer = None
-        error = None
+    needed = _source_import_packages(source or "") if source else set()
+    if not needed:
+        return
+    with _MANIFEST_LOAD_GUARD:
+        loaded = _MANIFEST_LOADED.setdefault(workspace_root, set())
+        needed -= loaded
+        if not needed:
+            return
         try:
-            _load_manifest_keywords(workspace_root)
-            tokens = Lexer(source).get_tokens()
-        except LexerError as e:
-            error = ("lexer", str(e), getattr(e, "token", None))
-            return tokens, parsed, analyzer, error
+            from .mainpie import _load_package_manifests_from_source
+
+            _load_package_manifests_from_source(workspace_root, needed)
+            loaded.update(needed)
+            with _PARSE_CACHE_GUARD:
+                _PARSE_CACHE.clear()
+        except Exception:
+            pass
+
+
+def _lex_parse(source, filepath=None, workspace_root=None):
+    """Lex + parse, cached by source for parse-only LSP requests."""
+    key = (filepath or "", source, workspace_root or "")
+    with _PARSE_CACHE_GUARD:
+        cached = _PARSE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    tokens = []
+    parsed = []
+    error = None
+    try:
+        _load_manifest_keywords(workspace_root, source)
+        tokens = Lexer(source).get_tokens()
+    except LexerError as e:
+        error = ("lexer", str(e), getattr(e, "token", None))
+    if error is None:
         try:
             parsed, _ = parse_file(tokens)
         except ParseError as e:
             error = ("parser", str(e), e.token)
-            return tokens, parsed, analyzer, error
+    result = (tokens, parsed, error)
+    if error is None:
+        with _PARSE_CACHE_GUARD:
+            if len(_PARSE_CACHE) >= _PARSE_CACHE_LIMIT:
+                _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))
+            _PARSE_CACHE[key] = result
+    return result
+
+
+def _analyze(source, filepath=None, workspace_root=None):
+    try:
+        tokens, parsed, error = _lex_parse(source, filepath, workspace_root)
+        if error is not None:
+            return tokens, parsed, None, error
+        analyzer = None
         try:
             analyzer = SemanticAnalyzer(
                 source,
@@ -486,24 +559,46 @@ def _analyze_bundle(source, filepath=None, workspace_root=None):
     return (source, tokens, parsed, analyzer, diagnostics, error)
 
 
-def _get_bundle(ls, uri):
-    """Return the analysis bundle for ``uri``, reusing the cached result when
-    the document source is unchanged. Falls back to a synchronous analysis on
-    the caller's thread when the cache is stale (handlers that use this are
-    thread-marked, so this never blocks the event loop)."""
+def _cache_bundle(ls, uri, bundle):
+    cache = getattr(ls, "_analysis_cache", None)
+    if cache is None:
+        cache = {}
+        ls._analysis_cache = cache
+    if len(cache) >= _ANALYSIS_CACHE_LIMIT and uri not in cache:
+        cache.pop(next(iter(cache)))
+    cache[uri] = bundle
+
+
+def _get_parse_bundle(ls, uri):
+    """Cheap ``(source, tokens, parsed, error)`` bundle for requests that never
+    need semantic information (document symbols, folding ranges)."""
     doc = ls.workspace.get_text_document(uri)
     source = doc.source
     filepath = _uri_to_path(uri)
     workspace_root = _uri_to_path(ls.workspace_root) if ls.workspace_root else None
-    cache = getattr(ls, "_analysis_cache", None)
-    if cache is not None:
-        bundle = cache.get(uri)
-        if bundle is not None and bundle[0] == source:
-            return bundle
-    bundle = _analyze_bundle(source, filepath=filepath, workspace_root=workspace_root)
-    if cache is not None:
-        cache[uri] = bundle
-    return bundle
+    tokens, parsed, error = _lex_parse(source, filepath, workspace_root)
+    return source, tokens, parsed, error
+
+
+def _get_bundle(ls, uri):
+    """Return the analysis bundle for ``uri``, reusing the cached result when
+    the document source is unchanged. A per-URI lock makes this single-flight:
+    concurrent thread-marked handlers never run duplicate compiler passes."""
+    with _analysis_lock(uri):
+        doc = ls.workspace.get_text_document(uri)
+        source = doc.source
+        cache = getattr(ls, "_analysis_cache", None)
+        if cache is not None:
+            bundle = cache.get(uri)
+            if bundle is not None and bundle[0] == source:
+                return bundle
+        filepath = _uri_to_path(uri)
+        workspace_root = _uri_to_path(ls.workspace_root) if ls.workspace_root else None
+        bundle = _analyze_bundle(
+            source, filepath=filepath, workspace_root=workspace_root
+        )
+        _cache_bundle(ls, uri, bundle)
+        return bundle
 
 
 _ANALYSIS_DEBOUNCE = 0.25
@@ -541,25 +636,47 @@ def _fire_analysis(ls, uri):
 
 
 async def _analyze_and_publish(ls, uri):
-    try:
-        doc = ls.workspace.get_text_document(uri)
-        source = doc.source
-    except Exception:
+    generations = getattr(ls, "_analysis_generation", None)
+    if generations is None:
+        generations = {}
+        ls._analysis_generation = generations
+    generation = generations.get(uri, 0)
+
+    def work():
+        # Share the lock with request handlers: a hover arriving while
+        # diagnostics are pending either waits for this run or reuses the cache.
+        with _analysis_lock(uri):
+            if generations.get(uri, 0) != generation:
+                return None
+            try:
+                source = ls.workspace.get_text_document(uri).source
+            except Exception:
+                return None
+            cache = getattr(ls, "_analysis_cache", None)
+            cached = cache.get(uri) if cache is not None else None
+            if cached is not None and cached[0] == source:
+                bundle = cached
+            else:
+                filepath = _uri_to_path(uri)
+                workspace_root = (
+                    _uri_to_path(ls.workspace_root) if ls.workspace_root else None
+                )
+                bundle = _analyze_bundle(
+                    source, filepath=filepath, workspace_root=workspace_root
+                )
+            # A newer didChange may have been scheduled while waiting for the
+            # lock or while analyzing: never publish stale diagnostics or
+            # overwrite a fresher cache entry.
+            if generations.get(uri, 0) != generation:
+                return None
+            _cache_bundle(ls, uri, bundle)
+            return bundle
+
+    bundle = await asyncio.to_thread(work)
+    if bundle is None:
         return
-    filepath = _uri_to_path(uri)
-    workspace_root = _uri_to_path(ls.workspace_root) if ls.workspace_root else None
-    generation = (getattr(ls, "_analysis_generation", None) or {}).get(uri, 0)
-    bundle = await asyncio.to_thread(
-        _analyze_bundle, source, filepath=filepath, workspace_root=workspace_root
-    )
-    current = (getattr(ls, "_analysis_generation", None) or {}).get(uri, 0)
-    if current != generation:
-        return
-    cache = getattr(ls, "_analysis_cache", None)
-    if cache is not None:
-        cache[uri] = bundle
     try:
-        if ls.workspace.get_text_document(uri).source != source:
+        if ls.workspace.get_text_document(uri).source != bundle[0]:
             return
     except Exception:
         return
@@ -575,12 +692,31 @@ def _find_token_at(tokens, line, col):
     for tok in tokens:
         if tok is None:
             continue
-        if tok.line - 1 == line:
+        tok_line = tok.line - 1
+        if tok_line > line:
+            break
+        if tok_line == line:
             tok_start = tok.column - 1
             tok_end = tok_start + len(tok.value or "")
             if tok_start <= col < tok_end:
                 return tok
     return None
+
+
+def _find_token_index_at(tokens, line, col):
+    """Return ``(index, token)`` for the token covering ``(line, col)``."""
+    for idx, tok in enumerate(tokens):
+        if tok is None:
+            continue
+        tok_line = tok.line - 1
+        if tok_line > line:
+            break
+        if tok_line == line:
+            tok_start = tok.column - 1
+            tok_end = tok_start + len(tok.value or "")
+            if tok_start <= col < tok_end:
+                return idx, tok
+    return -1, None
 
 
 _IDENT_RE = re.compile(r"[A-Za-z_]\w*")
@@ -663,9 +799,8 @@ def _completion_item(
 def _dot_context(tokens, line, col):
     """Return the base identifier of a 'base.<member>' context at the cursor,
     or None if the cursor is not inside a member access."""
-    tok = _find_token_at(tokens, line, col)
+    idx, tok = _find_token_index_at(tokens, line, col)
     if tok is not None and tok.type == TokenType.IDENTIFIER:
-        idx = tokens.index(tok)
         if (
             idx >= 2
             and tokens[idx - 1] is not None
@@ -675,19 +810,18 @@ def _dot_context(tokens, line, col):
             if base is not None and base.type == TokenType.IDENTIFIER:
                 return base.value
         return None
-    before = None
-    for t in tokens:
+    before_idx, before = -1, None
+    for i, t in enumerate(tokens):
         if t is None:
             continue
         t_line = t.line - 1
         t_end = t.column - 1 + len(t.value or "")
         if t_line < line or (t_line == line and t_end <= col):
-            before = t
+            before, before_idx = t, i
         elif t_line > line or (t_line == line and t.column - 1 > col):
             break
     if before is not None and before.type == TokenType.DOT:
-        idx = tokens.index(before)
-        base = tokens[idx - 1] if idx >= 1 else None
+        base = tokens[before_idx - 1] if before_idx >= 1 else None
         if base is not None and base.type == TokenType.IDENTIFIER:
             return base.value
     return None
@@ -702,38 +836,45 @@ def _iter_functions(parsed):
                 yield m
 
 
+def _stmt_max_line(stmt):
+    """Highest 1-based line spanned by a statement (including nested bodies)."""
+    best = _stmt_line(stmt) or 0
+    for child in _stmt_children(stmt):
+        best = max(best, _stmt_max_line(child))
+    return best
+
+
+def _func_end_line(func):
+    return max([_stmt_line(func) or 0] + [_stmt_max_line(s) for s in getattr(func, "body", None) or []])
+
+
 def _find_containing_function(parsed, line):
     funcs = list(_iter_functions(parsed))
     if not funcs:
         return None
     matches = []
     for f in funcs:
-        start = getattr(getattr(f, "_token", None), "line", None)
+        start = _stmt_line(f)
         if start is None:
             continue
-        end = start
-        for stmt in getattr(f, "body", None) or []:
-            l = getattr(getattr(stmt, "_token", None), "line", None)
-            if l is not None:
-                end = max(end, l)
+        end = _func_end_line(f)
         if start <= line <= end:
             matches.append((start, end, f))
     if matches:
         matches.sort(key=lambda t: -t[0])
         return matches[0][2]
-    for f in funcs:
-        start = getattr(getattr(f, "_token", None), "line", None)
-        if start is not None and start <= line:
-            return f
     return None
 
 
-_TOPLEVEL_KEYWORDS = {"def", "class", "struct", "enum", "import"}
+_TOPLEVEL_KEYWORDS = {"def", "class", "struct", "union", "interface", "protocol", "enum", "import"}
 _LOOP_ONLY_KEYWORDS = {"break", "continue"}
 _BLOCK_KEYWORDS = {
     "def",
     "class",
     "struct",
+    "union",
+    "interface",
+    "protocol",
     "enum",
     "if",
     "elif",
@@ -751,32 +892,32 @@ def _scope_at(parsed, line):
     inside a function/class/struct body."""
     for node in parsed:
         if isinstance(node, FuncDef):
-            start = getattr(getattr(node, "_token", None), "line", None)
-            end = max(
-                [start or 0]
-                + [
-                    getattr(getattr(s, "_token", None), "line", 0) or 0
-                    for s in getattr(node, "body", None) or []
-                ]
-            )
-            if start is not None and start <= line <= end:
+            start = _stmt_line(node)
+            if start is not None and start <= line <= _func_end_line(node):
                 return "function"
-        elif isinstance(node, ClassDef) or isinstance(node, StructDef):
-            start = getattr(getattr(node, "_token", None), "line", None)
+        elif isinstance(node, ClassDef):
+            start = _stmt_line(node)
             if start is not None and start <= line:
-                return "type"
-            if isinstance(node, ClassDef):
-                for m in node.methods:
-                    ms = getattr(getattr(m, "_token", None), "line", None)
-                    me = max(
-                        [ms or 0]
-                        + [
-                            getattr(getattr(s, "_token", None), "line", 0) or 0
-                            for s in getattr(m, "body", None) or []
-                        ]
-                    )
-                    if ms is not None and ms <= line <= me:
+                for m in getattr(node, "methods", None) or []:
+                    ms = _stmt_line(m)
+                    if ms is not None and ms <= line <= _func_end_line(m):
                         return "function"
+                # A class body's end is the max line of its members (fields,
+                # methods, properties), not just the first statement's line.
+                members = (
+                    list(getattr(node, "fields", None) or [])
+                    + list(getattr(node, "methods", None) or [])
+                    + list(getattr(node, "properties", None) or [])
+                )
+                end = max([start or 0] + [_stmt_max_line(m) for m in members])
+                if line <= end:
+                    return "type"
+        elif isinstance(node, StructDef):
+            start = _stmt_line(node)
+            fields = getattr(node, "fields", None) or []
+            end = max([start or 0] + [_stmt_max_line(f) for f in fields])
+            if start is not None and start <= line <= end:
+                return "type"
     return "top"
 
 
@@ -820,17 +961,8 @@ def _is_loop_stmt(stmt):
 def _stmt_contains_loop(stmt, line):
     if _is_loop_stmt(stmt):
         start = _stmt_line(stmt) or 0
-        end = start
-        for b in _stmt_children(stmt):
-            l = _stmt_line(b)
-            if l:
-                end = max(end, l)
-        if start <= line <= end:
+        if start <= line <= _stmt_max_line(stmt):
             return True
-        for b in _stmt_children(stmt):
-            if _stmt_contains_loop(b, line):
-                return True
-        return False
     for child in _stmt_children(stmt):
         if _stmt_contains_loop(child, line):
             return True
@@ -1140,36 +1272,47 @@ def _member_completions(analyzer, parsed, base, prefix, cursor_line):
     if node is None:
         return items
 
-    for f in getattr(node, "fields", None) or []:
-        if f.name.startswith(prefix) and f.name not in seen:
-            detail = f"field: {f.type_expr}"
-            if is_fn_type(getattr(f, "type_expr", None)):
-                sig = _fn_sig_label(
-                    f.name, f.type_expr, getattr(f, "param_names", None)
-                )
-                if sig:
-                    detail = sig
+    for name, kind, type_text, obj in _class_member_nodes(analyzer, node):
+        if not name.startswith(prefix) or name in seen:
+            continue
+        seen.add(name)
+        if kind == "method":
+            params = getattr(obj, "params", None) or {}
+            const_params = getattr(obj, "const_params", None)
             items.append(
                 lsp.CompletionItem(
-                    label=f.name,
-                    kind=lsp.CompletionItemKind.Field,
-                    detail=detail,
-                    insert_text=f.name,
-                )
-            )
-            seen.add(f.name)
-    for m in getattr(node, "methods", None) or []:
-        if m.name.startswith(prefix) and m.name not in seen:
-            sig = _fmt_params(m.params, getattr(m, "const_params", None))
-            items.append(
-                lsp.CompletionItem(
-                    label=m.name,
+                    label=name,
                     kind=lsp.CompletionItemKind.Method,
-                    detail=f"({sig}) -> {m.rettype or 'void'}",
-                    insert_text=f"{m.name}(",
+                    detail=f"({_fmt_params(params, const_params)}) -> {type_text}",
+                    insert_text=_call_snippet(name, params, const_params or ()),
+                    insert_text_format=lsp.InsertTextFormat.Snippet,
                 )
             )
-            seen.add(m.name)
+        elif kind == "property":
+            items.append(
+                lsp.CompletionItem(
+                    label=name,
+                    kind=lsp.CompletionItemKind.Property,
+                    detail=f"property: {type_text}",
+                    insert_text=name,
+                )
+            )
+        else:
+            detail = f"field: {type_text}"
+            snippet = None
+            if is_fn_type(getattr(obj, "type_expr", None)):
+                param_names = getattr(obj, "param_names", None) or ()
+                detail = _fn_sig_label(name, obj.type_expr, param_names) or detail
+                snippet = _call_snippet(name, {n: "" for n in param_names})
+            item = lsp.CompletionItem(
+                label=name,
+                kind=lsp.CompletionItemKind.Field,
+                detail=detail,
+                insert_text=snippet or name,
+            )
+            if snippet:
+                item.insert_text_format = lsp.InsertTextFormat.Snippet
+            items.append(item)
     return items
 
 
@@ -1308,12 +1451,21 @@ def _member_items_for_symbol(analyzer, sym, prefix):
                 )
             )
         else:
+            detail = f"field: {type_text}"
+            insert_text = name
+            snippet = False
+            if is_fn_type(getattr(obj, "type_expr", None)):
+                param_names = getattr(obj, "param_names", None) or ()
+                detail = _fn_sig_label(name, obj.type_expr, param_names) or detail
+                insert_text = _call_snippet(name, {n: "" for n in param_names})
+                snippet = insert_text != name
             items.append(
                 _completion_item(
                     name,
                     lsp.CompletionItemKind.Field,
-                    detail=f"field: {type_text}",
-                    insert_text=name,
+                    detail=detail,
+                    insert_text=insert_text,
+                    snippet=snippet,
                     sort="1-field",
                 )
             )
@@ -1646,32 +1798,26 @@ def _is_new_context(tokens, line, col):
     """True if the cursor is completing the type name in a `new T` expression
     (the token under/just before the cursor is an identifier immediately
     preceded by the `new` keyword)."""
-    tok = _find_token_at(tokens, line, col)
-    if tok is not None and tok.type in (TokenType.IDENTIFIER, TokenType.KEYWORD):
-        idx = tokens.index(tok)
-    else:
-        prev = None
-        for t in tokens:
+    idx, tok = _find_token_index_at(tokens, line, col)
+    if tok is None or tok.type not in (TokenType.IDENTIFIER, TokenType.KEYWORD):
+        idx, tok = -1, None
+        for i, t in enumerate(tokens):
             if t is None:
                 continue
             if (t.line - 1) > line or ((t.line - 1) == line and (t.column - 1) >= col):
                 break
-            prev = t
-        if prev is None:
-            return False
-        idx = tokens.index(prev)
-    if idx - 2 >= 0:
-        a = tokens[idx - 2]
-        b = tokens[idx - 1]
-        if (
-            a is not None
-            and b is not None
-            and a.type == TokenType.KEYWORD
-            and a.value == "new"
-            and b.type == TokenType.IDENTIFIER
-        ):
-            return True
-    return False
+            idx, tok = i, t
+    if tok is None or idx < 2:
+        return False
+    a = tokens[idx - 2]
+    b = tokens[idx - 1]
+    return (
+        a is not None
+        and b is not None
+        and a.type == TokenType.KEYWORD
+        and a.value == "new"
+        and b.type == TokenType.IDENTIFIER
+    )
 
 
 def _type_context(source, line, col):
@@ -2292,44 +2438,67 @@ def signature_help(ls: CpyLanguageServer, params: lsp.SignatureHelpParams):
         col = params.position.character
         source, tokens, parsed, analyzer, _, _ = _get_bundle(ls, uri)
 
+        # Walk backwards from the cursor, tracking all bracket kinds so commas
+        # inside `f([a, b], {c: d})` or nested calls never advance active_param.
         paren_depth = 0
+        bracket_depth = 0
+        brace_depth = 0
         active_param = 0
         func_name = None
-        for tok in reversed(tokens):
+        open_idx = -1
+        for idx in range(len(tokens) - 1, -1, -1):
+            tok = tokens[idx]
             if tok is None:
                 continue
             t_line = tok.line - 1
             t_end = tok.column - 1 + len(tok.value or "")
             if t_line > line or (t_line == line and t_end > col):
                 continue
-            if t_line < line or (t_line == line and t_end <= col):
-                if tok.type == TokenType.RPAREN:
-                    paren_depth += 1
-                elif tok.type == TokenType.LPAREN:
-                    if paren_depth == 0:
-                        if tok.column >= 2:
-                            prev = None
-                            for t2 in tokens:
-                                if t2 is None:
-                                    continue
-                                if t2.line == tok.line and t2.column < tok.column:
-                                    if prev is None or t2.column > prev.column:
-                                        prev = t2
-                            if (
-                                prev
-                                and prev.type == TokenType.IDENTIFIER
-                                or (
-                                    prev
-                                    and prev.type == TokenType.KEYWORD
-                                    and prev.value in _BUILTIN_FUNC_PARAMS
-                                )
-                            ):
-                                func_name = prev.value
-                        break
-                    paren_depth -= 1
-                elif tok.type == TokenType.COMMA and paren_depth == 0:
-                    active_param += 1
+            if tok.type == TokenType.RPAREN:
+                paren_depth += 1
+            elif tok.type == TokenType.RBRACKET:
+                bracket_depth += 1
+            elif tok.type == TokenType.RBRACE:
+                brace_depth += 1
+            elif tok.type == TokenType.LPAREN:
+                if paren_depth == 0:
+                    open_idx = idx
+                    break
+                paren_depth -= 1
+            elif tok.type == TokenType.LBRACKET:
+                bracket_depth = max(0, bracket_depth - 1)
+            elif tok.type == TokenType.LBRACE:
+                brace_depth = max(0, brace_depth - 1)
+            elif (
+                tok.type == TokenType.COMMA
+                and paren_depth == 0
+                and bracket_depth == 0
+                and brace_depth == 0
+            ):
+                active_param += 1
 
+        prev = tokens[open_idx - 1] if open_idx >= 1 else None
+        if (
+            prev
+            and (
+                prev.type == TokenType.IDENTIFIER
+                or (
+                    prev.type == TokenType.KEYWORD
+                    and prev.value in _BUILTIN_FUNC_PARAMS
+                )
+            )
+        ):
+            func_name = prev.value
+        member_prev = tokens[open_idx - 2] if open_idx >= 2 else None
+        base_tok = tokens[open_idx - 3] if open_idx >= 3 else None
+        is_member_call = (
+            prev is not None
+            and prev.type == TokenType.IDENTIFIER
+            and member_prev is not None
+            and member_prev.type == TokenType.DOT
+            and base_tok is not None
+            and base_tok.type == TokenType.IDENTIFIER
+        )
         if func_name is None:
             return None
 
@@ -2339,7 +2508,7 @@ def signature_help(ls: CpyLanguageServer, params: lsp.SignatureHelpParams):
         if func_name in _BUILTIN_FUNC_PARAMS:
             params_map = _BUILTIN_FUNC_PARAMS[func_name]
             sig_label = _BUILTIN_FUNCS.get(func_name, f"{func_name}(...)")
-        elif analyzer:
+        elif analyzer and not is_member_call:
             sym = analyzer.globals.lookup(func_name)
             if (
                 sym
@@ -2380,76 +2549,24 @@ def signature_help(ls: CpyLanguageServer, params: lsp.SignatureHelpParams):
                         _fn_sig_label(func_name, sym.type, param_names) or sig_label
                     )
             # try member call: base.name(...)
-            if params_map is None:
-                # locate the '(' token that triggered signature help
-                paren_depth2 = 0
-                call_tok = None
-                for tok in reversed(tokens):
-                    if tok is None:
-                        continue
-                    t_line = tok.line - 1
-                    t_end = tok.column - 1 + len(tok.value or "")
-                    if t_line > line or (t_line == line and t_end > col):
-                        continue
-                    if tok.type == TokenType.RPAREN:
-                        paren_depth2 += 1
-                    elif tok.type == TokenType.LPAREN:
-                        if paren_depth2 == 0:
-                            call_tok = tok
-                            break
-                        paren_depth2 -= 1
-                if call_tok is not None:
-                    prev = None
-                    prev2 = None
-                    for t2 in tokens:
-                        if t2 is None:
-                            continue
-                        if t2.line == call_tok.line and t2.column < call_tok.column:
-                            if prev is None or t2.column > prev.column:
-                                prev2 = prev
-                                prev = t2
-                            elif prev2 is None or t2.column > prev2.column:
-                                prev2 = t2
-                    # member call: IDENT DOT IDENT (
-                    if (
-                        prev is not None
-                        and prev.type == TokenType.IDENTIFIER
-                        and prev2 is not None
-                        and prev2.type == TokenType.DOT
-                    ):
-                        # find base before dot
-                        base_tok = None
-                        for t2 in tokens:
-                            if t2 is None:
-                                continue
-                            if t2.line == prev2.line and t2.column < prev2.column:
-                                if base_tok is None or t2.column > base_tok.column:
-                                    base_tok = t2
-                        if (
-                            base_tok is not None
-                            and base_tok.type == TokenType.IDENTIFIER
-                        ):
-                            base_sym = _resolve_completion_symbol(
-                                analyzer, parsed, base_tok.value, line + 1
-                            )
-                            base_type = (
-                                getattr(base_sym, "type", None) if base_sym else None
-                            )
-                            field = _find_field_node(analyzer, base_type, prev.value)
-                            if field is not None and is_fn_type(
-                                getattr(field, "type_expr", None)
-                            ):
-                                param_names = getattr(field, "param_names", None)
-                                sig_parts = _fn_sig_parts(field.type_expr, param_names)
-                                if sig_parts is not None:
-                                    pitems, ret = sig_parts
-                                    params_map = {n: t for n, t in pitems}
-                                    sig_label = (
-                                        _fn_sig_label(
-                                            prev.value, field.type_expr, param_names
-                                        )
-                                        or sig_label
-                                    )
+            if params_map is None and is_member_call:
+                base_sym = _resolve_completion_symbol(
+                    analyzer, parsed, base_tok.value, line + 1
+                )
+                base_type = getattr(base_sym, "type", None) if base_sym else None
+                field = _find_field_node(analyzer, base_type, prev.value)
+                if field is not None and is_fn_type(
+                    getattr(field, "type_expr", None)
+                ):
+                    param_names = getattr(field, "param_names", None)
+                    sig_parts = _fn_sig_parts(field.type_expr, param_names)
+                    if sig_parts is not None:
+                        pitems, ret = sig_parts
+                        params_map = {n: t for n, t in pitems}
+                        sig_label = (
+                            _fn_sig_label(prev.value, field.type_expr, param_names)
+                            or sig_label
+                        )
 
         if params_map is None:
             return None
@@ -2514,7 +2631,7 @@ def document_symbols(ls: CpyLanguageServer, params: lsp.DocumentSymbolParams):
     try:
         uri = params.text_document.uri
         t0 = time.time()
-        _, _, parsed, _, _, _ = _get_bundle(ls, uri)
+        _, _, parsed, _ = _get_parse_bundle(ls, uri)
         symbols = []
         for node in parsed:
             tok = getattr(node, "_token", None)
@@ -2806,7 +2923,7 @@ def document_highlight(ls: CpyLanguageServer, params: lsp.DocumentHighlightParam
         uri = params.text_document.uri
         line = params.position.line
         col = params.position.character
-        _, tokens, parsed, analyzer, _, _ = _get_bundle(ls, uri)
+        _, tokens, _, _ = _get_parse_bundle(ls, uri)
         tok = _find_token_at(tokens, line, col)
         if not tok or not tok.value:
             return []
@@ -2952,7 +3069,7 @@ def references(ls: CpyLanguageServer, params: lsp.ReferenceParams):
         uri = params.text_document.uri
         line = params.position.line
         col = params.position.character
-        _, tokens, _, analyzer, _, _ = _get_bundle(ls, uri)
+        _, tokens, _, _ = _get_parse_bundle(ls, uri)
         tok = _find_token_at(tokens, line, col)
         if (
             not tok
@@ -2996,7 +3113,7 @@ def prepare_rename(ls: CpyLanguageServer, params: lsp.PrepareRenameParams):
         uri = params.text_document.uri
         line = params.position.line
         col = params.position.character
-        _, tokens, _, _, _, _ = _get_bundle(ls, uri)
+        _, tokens, _, _ = _get_parse_bundle(ls, uri)
         tok = _find_token_at(tokens, line, col)
         if not tok or not tok.value or tok.type != TokenType.IDENTIFIER:
             return None
@@ -3020,7 +3137,7 @@ def rename(ls: CpyLanguageServer, params: lsp.RenameParams):
         line = params.position.line
         col = params.position.character
         new_name = params.new_name
-        _, tokens, _, _, _, _ = _get_bundle(ls, uri)
+        _, tokens, _, _ = _get_parse_bundle(ls, uri)
         tok = _find_token_at(tokens, line, col)
         if not tok or not tok.value or tok.type != TokenType.IDENTIFIER:
             return None
@@ -3071,7 +3188,7 @@ def type_definition(ls: CpyLanguageServer, params: lsp.TypeDefinitionParams):
 def folding_range(ls: CpyLanguageServer, params: lsp.FoldingRangeParams):
     try:
         uri = params.text_document.uri
-        _, _, parsed, _, _, _ = _get_bundle(ls, uri)
+        _, _, parsed, _ = _get_parse_bundle(ls, uri)
         out = []
         for node in parsed:
             start = _stmt_line(node)
@@ -3217,7 +3334,6 @@ def code_action(ls: CpyLanguageServer, params: lsp.CodeActionParams):
         _, tokens, parsed, analyzer, diagnostics, _ = _get_bundle(ls, uri)
         if not diagnostics:
             return None
-        doc = ls.workspace.get_text_document(uri)
         actions = []
         for d in diagnostics:
             if not d.code or not d.range:
@@ -3269,11 +3385,7 @@ def code_action(ls: CpyLanguageServer, params: lsp.CodeActionParams):
                 m = re.search(r"missing `return` in function `(\w+)`", text)
                 if m:
                     func = _find_containing_function(parsed, line0 + 1)
-                    end_line = 0
-                    for stmt in getattr(func, "body", None) or []:
-                        l = _stmt_line(stmt)
-                        if l:
-                            end_line = max(end_line, l)
+                    end_line = _func_end_line(func) if func is not None else 0
                     if func is not None and end_line:
                         tail_range = lsp.Range(
                             start=lsp.Position(line=end_line - 1, character=0),

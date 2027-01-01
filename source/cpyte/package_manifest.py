@@ -101,13 +101,17 @@ def package_name_from_import(module: str) -> str | None:
         return None
     if spec.startswith("@"):
         parts = [p for p in spec[1:].replace(".", "/").split("/") if p]
-    else:
-        parts = [p for p in spec.split(".") if p]
+        if not parts:
+            return None
+        return parts[1] if len(parts) >= 2 else parts[0]
+    parts = [p for p in spec.split(".") if p]
     if not parts:
         return None
     if parts[0] == "std" and len(parts) >= 2:
         return parts[1]
-    return parts[-1] if spec.startswith("@") and len(parts) >= 2 else parts[0]
+    # Canonical ``group.pkg[.sub...]``: the package's base name is ``pkg``,
+    # matching the directory name used by iter_cpm_version_dirs.
+    return parts[1] if len(parts) >= 2 else parts[0]
 
 
 @dataclass
@@ -619,8 +623,8 @@ def cpm_module_roots(
     return roots
 
 
-def iter_cpm_version_dirs(cpm_root: str):
-    """Yield (package_name, version_dir) for every installed CPM package.
+def iter_cpm_version_dirs(cpm_root: str, package_names: set[str] | None = None):
+    """Yield (package_name, version_dir) for installed CPM packages.
 
     Handles both layouts found under a CPM modules root:
 
@@ -629,6 +633,10 @@ def iter_cpm_version_dirs(cpm_root: str):
 
     Only the highest installed version of each package is yielded, mirroring
     CPM's "latest version wins" semantics.
+
+    When ``package_names`` is given (base names, e.g. ``{"json"}``), only
+    those packages are inspected. Large projects with many installed CPM
+    packages avoid walking/parsing every unrelated package on each LSP edit.
     """
     if not os.path.isdir(cpm_root):
         return
@@ -642,14 +650,25 @@ def iter_cpm_version_dirs(cpm_root: str):
             ]
         )
 
-    for top in sorted(os.listdir(cpm_root)):
+    try:
+        tops = sorted(os.listdir(cpm_root))
+    except OSError:
+        return
+
+    for top in tops:
         top_dir = os.path.join(cpm_root, top)
         if not os.path.isdir(top_dir):
             continue
 
         if top.startswith("@"):
             # Scoped group: @scope/<name>/<version>
-            for name in sorted(os.listdir(top_dir)):
+            try:
+                names = sorted(os.listdir(top_dir))
+            except OSError:
+                continue
+            for name in names:
+                if package_names is not None and name not in package_names:
+                    continue
                 name_dir = os.path.join(top_dir, name)
                 if not os.path.isdir(name_dir):
                     continue
@@ -657,6 +676,8 @@ def iter_cpm_version_dirs(cpm_root: str):
                 if versions:
                     yield f"{top}/{name}", os.path.join(name_dir, versions[0])
         else:
+            if package_names is not None and top not in package_names:
+                continue
             versions = _versions(top_dir)
             if versions:
                 yield top, os.path.join(top_dir, versions[0])

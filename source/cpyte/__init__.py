@@ -1,6 +1,6 @@
 """Public Python API for parsing, analyzing, and emitting Cpyte programs."""
 
-__version__ = "5.0.5"
+__version__ = "5.0.6"
 
 # ---------------------------------------------------------------------------
 # Public library API.

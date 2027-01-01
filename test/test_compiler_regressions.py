@@ -8,6 +8,8 @@ import re
 import struct
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1526,20 +1528,6 @@ def main() -> int:
     assert sig.signatures[0].label == "binary(left: int, right: int) -> int"
     assert [p.label for p in sig.signatures[0].parameters] == ["left", "right"]
 
-def test_functionptr_varargs_marker_parses():
-    src = """
-def main() -> int:
-    *void p = (*printf)(fmt: char*, ...) -> int
-    return 0
-"""
-    ir = compile_program(src)
-    assert "alloca i32 (i8*)*" in ir or "alloca i32" in ir
-    formatted = format_source(src)
-    assert formatted.errors == [], formatted.errors
-    # varargs marker is accepted in fnptr arg list (fixed params retained)
-    assert "..." in formatted.formatted or "fmt: char*" in formatted.formatted
-
-
 def test_union_and_fixed_array_field_codegen():
     src = """
 union U:
@@ -1651,6 +1639,246 @@ def main() -> int:
     assert "and i32" in ir or "shl i32" in ir
 
 
+def test_lsp_cached_sdk_probes_and_parse_only_handlers():
+    try:
+        from cpyte import lsp_server as L
+        from cpyte import semantic_analasis as S
+    except ImportError:  # pragma: no cover - optional editor dependency
+        return
+
+    # Calling the helpers directly ensures their caches are populated for the
+    # whole process; the LSP would otherwise spawn 3 compiler probes per edit.
+    assert S._get_multiarch() == S._get_multiarch()
+    assert S._get_sdk_paths() == S._get_sdk_paths()
+    assert S._get_multiarch.cache_info().hits >= 1
+    assert S._get_sdk_paths.cache_info().hits >= 1
+
+    src = (
+        "struct Pair:\n"
+        "    int a\n"
+        "    int b\n"
+        "\n"
+        "def main() -> int:\n"
+        "    int x = 1\n"
+        "    return x\n"
+    )
+    L._PARSE_CACHE.clear()
+    ls = SimpleNamespace(
+        workspace_root=None,
+        _analysis_cache={},
+        workspace=SimpleNamespace(
+            get_text_document=lambda _uri: SimpleNamespace(source=src)
+        ),
+    )
+    uri = "file:///tmp/parseonly.cpy"
+    symbols = L.document_symbols(ls, SimpleNamespace(text_document=SimpleNamespace(uri=uri)))
+    folds = L.folding_range(ls, SimpleNamespace(text_document=SimpleNamespace(uri=uri)))
+    assert symbols and any(s.name == "Pair" for s in symbols)
+    assert folds and any(f.start_line == 4 for f in folds)
+    # Parse-only requests must never trigger full semantic analysis.
+    assert uri not in ls._analysis_cache
+    assert L._PARSE_CACHE
+
+
+def test_lsp_single_flight_analysis_cache():
+    try:
+        from cpyte import lsp_server as L
+    except ImportError:  # pragma: no cover - optional editor dependency
+        return
+
+    src = "def main() -> int:\n    return 0\n"
+    ls = SimpleNamespace(
+        workspace_root=None,
+        _analysis_cache={},
+        workspace=SimpleNamespace(
+            get_text_document=lambda _uri: SimpleNamespace(source=src)
+        ),
+    )
+    uri = "file:///tmp/singleflight.cpy"
+    calls = []
+    started = threading.Event()
+
+    def slow_bundle(*args, **kwargs):
+        calls.append(1)
+        started.set()
+        time.sleep(0.05)
+        return (src, [], [], None, [], None)
+
+    with patch.object(L, "_analyze_bundle", side_effect=slow_bundle):
+        out = []
+        first = threading.Thread(target=lambda: out.append(L._get_bundle(ls, uri)))
+        first.start()
+        assert started.wait(timeout=5)
+        second = threading.Thread(target=lambda: out.append(L._get_bundle(ls, uri)))
+        second.start()
+        first.join(timeout=10)
+        second.join(timeout=10)
+    assert len(calls) == 1
+    assert len(out) == 2 and out[0] is out[1]
+
+
+def test_lsp_scopes_and_nested_function_ranges():
+    try:
+        from cpyte import lsp_server as L
+    except ImportError:  # pragma: no cover - optional editor dependency
+        return
+
+    src = """class Base:
+    int id
+    def get(self: Base*) -> int:
+        return self.id
+
+def main() -> int:
+    if true:
+        int x = 1
+    return 0
+"""
+    _, parsed, _, _ = L._analyze(src)
+    # Class body ends at its last member; top-level after it is not "type".
+    assert L._scope_at(parsed, 2) == "type"
+    assert L._scope_at(parsed, 5) == "top"
+    assert L._scope_at(parsed, 6) == "function"
+    assert L._scope_at(parsed, 8) == "function"
+    # Nested statements extend the containing function's range.
+    assert L._find_containing_function(parsed, 9).name == "main"
+
+    # Top-level keywords must reappear below a class body.
+    ls = SimpleNamespace(
+        workspace_root=None,
+        _analysis_cache={},
+        workspace=SimpleNamespace(
+            get_text_document=lambda _uri: SimpleNamespace(source=src)
+        ),
+    )
+    items = L.completions(ls, SimpleNamespace(
+        text_document=SimpleNamespace(uri="file:///tmp/scope.cpy"),
+        position=SimpleNamespace(line=4, character=0),
+    )).items
+    assert any(i.label == "def" for i in items)
+
+
+def test_lsp_signature_help_bracket_depth_and_member_fnptr_completions():
+    try:
+        from cpyte import lsp_server as L
+    except ImportError:  # pragma: no cover - optional editor dependency
+        return
+
+    src = """class Base:
+    int inherited
+
+class Child(Base):
+    int own
+
+struct Callbacks:
+    functionptr (*binary)(left: int, right: int) -> int
+
+def take(a: int, arr: int[3], b: int) -> int:
+    return a + b
+
+def main() -> int:
+    Callbacks* cb = new Callbacks
+    Child* ch = new Child
+    cb.binary = take
+    take(1, [2, 3, 4], 5)
+    ch.in
+    return 0
+"""
+    ls = SimpleNamespace(
+        workspace_root=None,
+        _analysis_cache={},
+        workspace=SimpleNamespace(
+            get_text_document=lambda _uri: SimpleNamespace(source=src)
+        ),
+    )
+    uri = "file:///tmp/lspdepth.cpy"
+
+    def pos(line, text):
+        return SimpleNamespace(
+            text_document=SimpleNamespace(uri=uri),
+            position=SimpleNamespace(line=line, character=len(text)),
+        )
+
+    # Commas inside `[2, 3, 4]` must not advance signature-help's parameter.
+    sh = L.signature_help(ls, pos(16, "    take(1, [2, 3, 4], "))
+    assert sh is not None and sh.active_parameter == 2
+    assert "a: int" in sh.signatures[0].label
+
+    items = L.completions(ls, pos(15, "    cb.bi")).items
+    binary = next((i for i in items if i.label == "binary"), None)
+    assert binary is not None
+    assert "left: int, right: int" in (binary.detail or "")
+    assert "left" in (binary.insert_text or "")
+
+    items = L.completions(ls, pos(17, "    ch.in")).items
+    assert any(i.label == "inherited" for i in items)
+
+
+def test_lsp_lazy_package_indexing_and_imported_ast_reuse():
+    try:
+        from cpyte import lsp_server as L
+        from cpyte import semantic_analasis as S
+        from cpyte.package_manifest import iter_cpm_version_dirs
+    except ImportError:  # pragma: no cover - optional editor dependency
+        return
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cpm = os.path.join(tmp, ".cpm", "modules")
+        os.makedirs(os.path.join(cpm, "@team"))
+        for i in range(12):
+            d = os.path.join(cpm, "@team", f"pkg{i}", "1.0.0")
+            os.makedirs(d)
+            with open(os.path.join(d, "package.json"), "w") as f:
+                f.write('{"name":"pkg%d","version":"1.0.0","capabilities":{}}' % i)
+            with open(os.path.join(d, "main.cpy"), "w") as f:
+                f.write(f"public def pkg{i}_fn() -> int:\n    return {i}\n")
+
+        # Filtered package iteration never inspects unrelated packages.
+        found = dict(iter_cpm_version_dirs(cpm, {"pkg3"}))
+        assert len(found) == 1 and found["@team/pkg3"].endswith("1.0.0")
+        assert dict(iter_cpm_version_dirs(cpm, set())) == {}
+
+        big = "\n".join(
+            f"public def helper{i}(a: int) -> int:\n    return a + {i}"
+            for i in range(150)
+        ) + "\n"
+        big_path = os.path.join(tmp, "helpers.cpy")
+        with open(big_path, "w") as f:
+            f.write(big)
+
+        src = (
+            "import helpers.cpy\n"
+            "import team.pkg3.main\n"
+            "def main() -> int:\n"
+            "    return helper0(1) + pkg3_fn()\n"
+        )
+        assert L._source_import_packages(src) == {"pkg3"}
+
+        L._MANIFEST_LOADED.pop(tmp, None)
+        L._PARSE_CACHE.clear()
+        L._load_manifest_keywords(tmp, src)
+        assert L._MANIFEST_LOADED.get(tmp) == {"pkg3"}
+
+        L._analyze_bundle(src, filepath=os.path.join(tmp, "main.cpy"), workspace_root=tmp)
+        patched = src + "\n# edit\n"
+        lex_calls = []
+        real_get_tokens = S.Lexer.get_tokens
+
+        def counting_get_tokens(self):
+            if getattr(self, "source", None) == big:
+                lex_calls.append(1)
+            return real_get_tokens(self)
+
+        with patch.object(S.Lexer, "get_tokens", counting_get_tokens):
+            L._analyze_bundle(
+                patched, filepath=os.path.join(tmp, "main.cpy"), workspace_root=tmp
+            )
+        assert not lex_calls, "unchanged imported module must not be re-lexed"
+
+        # A new import loads only the newly needed package.
+        new_src = "import team.pkg7.main\ndef main() -> int:\n    return pkg7_fn()\n"
+        L._load_manifest_keywords(tmp, new_src)
+        assert L._MANIFEST_LOADED.get(tmp) == {"pkg3", "pkg7"}
+
 
 if __name__ == "__main__":
     test_extensions_disabled_api()
@@ -1696,4 +1924,9 @@ if __name__ == "__main__":
     test_uefi_abi_and_entry_emission()
     test_functionptr_varargs_marker_parses()
     test_union_fixed_array_and_bitfield_codegen()
+    test_lsp_cached_sdk_probes_and_parse_only_handlers()
+    test_lsp_single_flight_analysis_cache()
+    test_lsp_scopes_and_nested_function_ranges()
+    test_lsp_signature_help_bracket_depth_and_member_fnptr_completions()
+    test_lsp_lazy_package_indexing_and_imported_ast_reuse()
     print("Compiler regression tests passed.")
